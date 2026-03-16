@@ -1,0 +1,956 @@
+"use strict";
+
+const DEFAULT_SAMPLE_PATH = "./s_01_01_cluster1_1028reads.fasta.mafft";
+
+const BASE_COLORS = {
+  A: "#d97706",
+  C: "#0f766e",
+  G: "#2563eb",
+  T: "#dc2626",
+  N: "#64748b",
+  "-": "#475569",
+};
+
+const BASE_TEXT_COLORS = {
+  A: "#fffaf2",
+  C: "#f3fffd",
+  G: "#f4f8ff",
+  T: "#fff4f4",
+  N: "#f8fafc",
+  "-": "#f8fafc",
+};
+
+const MATCH_FILL_COLOR = "#b8b8b8";
+const MATCH_GAP_FILL_COLOR = "#e0e0e0";
+const MATCH_TEXT_COLOR = "#2f2f2f";
+
+const state = {
+  data: null,
+  cellWidth: 2,
+  rowHeight: 18,
+  startCol: 0,
+  startRow: 0,
+  minCellWidth: 0.2,
+  maxCellWidth: 40,
+  minRowHeight: 0.35,
+  maxRowHeight: 32,
+  drag: null,
+  overviewDrag: false,
+  hover: null,
+};
+
+const refs = {};
+
+init().catch((error) => {
+  console.error(error);
+  showNotice(error.message);
+});
+
+async function init() {
+  collectRefs();
+  bindEvents();
+  observeLayout();
+  await loadSample();
+}
+
+function collectRefs() {
+  refs.fileInput = document.getElementById("fileInput");
+  refs.fitButton = document.getElementById("fitButton");
+  refs.detailButton = document.getElementById("detailButton");
+  refs.resetButton = document.getElementById("resetButton");
+  refs.fileName = document.getElementById("fileName");
+  refs.readCount = document.getElementById("readCount");
+  refs.columnCount = document.getElementById("columnCount");
+  refs.gapRate = document.getElementById("gapRate");
+  refs.statusText = document.getElementById("statusText");
+  refs.overviewCanvas = document.getElementById("overviewCanvas");
+  refs.rulerCanvas = document.getElementById("rulerCanvas");
+  refs.labelsCanvas = document.getElementById("labelsCanvas");
+  refs.canvasWrap = document.getElementById("canvasWrap");
+  refs.alignmentCanvas = document.getElementById("alignmentCanvas");
+  refs.hoverText = document.getElementById("hoverText");
+  refs.rangeText = document.getElementById("rangeText");
+  refs.zoomText = document.getElementById("zoomText");
+  refs.notice = document.getElementById("notice");
+}
+
+function bindEvents() {
+  refs.fileInput.addEventListener("change", handleFileSelect);
+  refs.fitButton.addEventListener("click", fitToScreen);
+  refs.detailButton.addEventListener("click", zoomToBase);
+  refs.resetButton.addEventListener("click", async () => {
+    await loadSample();
+  });
+
+  refs.alignmentCanvas.addEventListener("wheel", handleWheel, { passive: false });
+  refs.alignmentCanvas.addEventListener("pointerdown", startDrag);
+  refs.alignmentCanvas.addEventListener("pointermove", handlePointerMove);
+  refs.alignmentCanvas.addEventListener("pointerup", stopDrag);
+  refs.alignmentCanvas.addEventListener("pointercancel", stopDrag);
+  refs.alignmentCanvas.addEventListener("pointerleave", handlePointerLeave);
+
+  refs.overviewCanvas.addEventListener("pointerdown", handleOverviewPointer);
+  refs.overviewCanvas.addEventListener("pointermove", handleOverviewMove);
+  refs.overviewCanvas.addEventListener("pointerup", stopOverviewDrag);
+  refs.overviewCanvas.addEventListener("pointercancel", stopOverviewDrag);
+  refs.overviewCanvas.addEventListener("pointerleave", stopOverviewDrag);
+}
+
+function observeLayout() {
+  const observer = new ResizeObserver(() => {
+    renderAll();
+  });
+
+  observer.observe(document.body);
+  observer.observe(refs.canvasWrap);
+  observer.observe(refs.overviewCanvas.parentElement);
+}
+
+async function loadSample() {
+  hideNotice();
+  refs.statusText.textContent = "Loading sample alignment...";
+
+  const response = await fetch(DEFAULT_SAMPLE_PATH, { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(`Unable to load sample file: ${response.status}`);
+  }
+
+  const text = await response.text();
+  applyAlignmentText(text, fileNameFromPath(DEFAULT_SAMPLE_PATH));
+}
+
+async function handleFileSelect(event) {
+  const [file] = event.target.files || [];
+  if (!file) {
+    return;
+  }
+
+  hideNotice();
+  const text = await file.text();
+  applyAlignmentText(text, file.name);
+  event.target.value = "";
+}
+
+function applyAlignmentText(text, sourceName) {
+  try {
+    state.data = parseAlignment(text, sourceName);
+    state.startCol = 0;
+    state.startRow = 0;
+    updateSummary();
+    fitToScreen();
+  } catch (error) {
+    console.error(error);
+    showNotice(error.message);
+  }
+}
+
+function parseAlignment(text, sourceName) {
+  const records = [];
+  const lines = text.split(/\r?\n/);
+  let current = null;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      continue;
+    }
+
+    if (line.startsWith(">")) {
+      if (current) {
+        records.push(current);
+      }
+      current = {
+        name: line.slice(1).trim() || `sequence_${records.length + 1}`,
+        sequence: "",
+      };
+      continue;
+    }
+
+    if (!current) {
+      throw new Error("The alignment file does not look like FASTA/MAFFT text.");
+    }
+
+    current.sequence += line.replace(/\s+/g, "").toUpperCase();
+  }
+
+  if (current) {
+    records.push(current);
+  }
+
+  if (!records.length) {
+    throw new Error("No sequences were found in the alignment file.");
+  }
+
+  const width = Math.max(...records.map((record) => record.sequence.length));
+  const normalizedRecords = records.map((record) => ({
+    name: record.name,
+    sequence: normalizeSequence(record.sequence.padEnd(width, "-")),
+  }));
+
+  const consensusIndex = normalizedRecords.findIndex((record) =>
+    /consensus/i.test(record.name)
+  );
+
+  const rowRecords =
+    consensusIndex >= 0
+      ? normalizedRecords.filter((_, index) => index !== consensusIndex)
+      : normalizedRecords;
+
+  if (!rowRecords.length) {
+    throw new Error("At least one non-consensus sequence is required.");
+  }
+
+  const consensus =
+    consensusIndex >= 0
+      ? normalizedRecords[consensusIndex]
+      : {
+          name: "consensus",
+          sequence: buildConsensus(rowRecords.map((record) => record.sequence)),
+        };
+
+  let gapCount = 0;
+  for (const record of rowRecords) {
+    for (const base of record.sequence) {
+      if (base === "-") {
+        gapCount += 1;
+      }
+    }
+  }
+
+  return {
+    sourceName,
+    consensus,
+    rows: rowRecords,
+    columnCount: width,
+    gapRate: gapCount / (rowRecords.length * width),
+  };
+}
+
+function normalizeSequence(sequence) {
+  return sequence.replace(/\./g, "-").replace(/[^A-Z-]/g, "N").replace(/U/g, "T");
+}
+
+function buildConsensus(sequences) {
+  const width = sequences[0]?.length || 0;
+  let consensus = "";
+
+  for (let column = 0; column < width; column += 1) {
+    const counts = new Map();
+
+    for (const sequence of sequences) {
+      const base = normalizeBase(sequence[column] || "-");
+      if (base === "-") {
+        continue;
+      }
+      counts.set(base, (counts.get(base) || 0) + 1);
+    }
+
+    if (!counts.size) {
+      consensus += "-";
+      continue;
+    }
+
+    const [topBase] = [...counts.entries()].sort((left, right) => {
+      if (right[1] !== left[1]) {
+        return right[1] - left[1];
+      }
+      return left[0].localeCompare(right[0]);
+    })[0];
+
+    consensus += topBase;
+  }
+
+  return consensus;
+}
+
+function updateSummary() {
+  if (!state.data) {
+    return;
+  }
+
+  refs.fileName.textContent = state.data.sourceName;
+  refs.readCount.textContent = state.data.rows.length.toLocaleString();
+  refs.columnCount.textContent = state.data.columnCount.toLocaleString();
+  refs.gapRate.textContent = `${(state.data.gapRate * 100).toFixed(1)}%`;
+  refs.statusText.textContent = `${state.data.rows.length} reads, ${state.data.columnCount} aligned columns`;
+}
+
+function fitToScreen() {
+  if (!state.data) {
+    return;
+  }
+
+  const metrics = getViewportMetrics();
+  if (!metrics.viewportWidth || !metrics.viewportHeight) {
+    return;
+  }
+
+  state.cellWidth = Math.max(
+    state.minCellWidth,
+    metrics.viewportWidth / state.data.columnCount
+  );
+  state.rowHeight = Math.max(
+    state.minRowHeight,
+    metrics.viewportHeight / state.data.rows.length
+  );
+  state.startCol = 0;
+  state.startRow = 0;
+  renderAll();
+}
+
+function zoomToBase() {
+  if (!state.data) {
+    return;
+  }
+
+  const metrics = getViewportMetrics();
+  const centerCol = state.startCol + metrics.visibleCols / 2;
+  const centerRow = state.startRow + metrics.visibleRows / 2;
+
+  state.cellWidth = 24;
+  state.rowHeight = 24;
+  state.startCol = centerCol - metrics.viewportWidth / (state.cellWidth * 2);
+  state.startRow = centerRow - metrics.viewportHeight / (state.rowHeight * 2);
+  clampViewport();
+  renderAll();
+}
+
+function handleWheel(event) {
+  if (!state.data) {
+    return;
+  }
+
+  event.preventDefault();
+
+  const rect = refs.alignmentCanvas.getBoundingClientRect();
+  const pointerX = event.clientX - rect.left;
+  const pointerY = event.clientY - rect.top;
+  const anchorCol = state.startCol + pointerX / state.cellWidth;
+  const anchorRow = state.startRow + pointerY / state.rowHeight;
+  const zoomFactor = Math.exp(-event.deltaY * 0.0015);
+
+  state.cellWidth = clamp(
+    state.cellWidth * zoomFactor,
+    state.minCellWidth,
+    state.maxCellWidth
+  );
+  state.rowHeight = clamp(
+    state.rowHeight * zoomFactor,
+    state.minRowHeight,
+    state.maxRowHeight
+  );
+  state.startCol = anchorCol - pointerX / state.cellWidth;
+  state.startRow = anchorRow - pointerY / state.rowHeight;
+  clampViewport();
+  renderAll();
+}
+
+function startDrag(event) {
+  if (!state.data) {
+    return;
+  }
+
+  refs.alignmentCanvas.setPointerCapture(event.pointerId);
+  refs.alignmentCanvas.classList.add("is-dragging");
+  state.drag = {
+    pointerId: event.pointerId,
+    clientX: event.clientX,
+    clientY: event.clientY,
+    startCol: state.startCol,
+    startRow: state.startRow,
+  };
+}
+
+function stopDrag(event) {
+  if (state.drag && state.drag.pointerId === event.pointerId) {
+    refs.alignmentCanvas.classList.remove("is-dragging");
+    state.drag = null;
+  }
+}
+
+function handlePointerMove(event) {
+  if (!state.data) {
+    return;
+  }
+
+  if (state.drag && state.drag.pointerId === event.pointerId) {
+    const deltaX = event.clientX - state.drag.clientX;
+    const deltaY = event.clientY - state.drag.clientY;
+    state.startCol = state.drag.startCol - deltaX / state.cellWidth;
+    state.startRow = state.drag.startRow - deltaY / state.rowHeight;
+    clampViewport();
+    updateHover(event);
+    renderAll();
+    return;
+  }
+
+  updateHover(event);
+  renderAll();
+}
+
+function handlePointerLeave() {
+  if (!state.drag) {
+    state.hover = null;
+    updateStatusBar();
+    renderAll();
+  }
+}
+
+function handleOverviewPointer(event) {
+  if (!state.data) {
+    return;
+  }
+
+  refs.overviewCanvas.setPointerCapture(event.pointerId);
+  state.overviewDrag = true;
+  jumpFromOverview(event);
+}
+
+function handleOverviewMove(event) {
+  if (state.overviewDrag && state.data) {
+    jumpFromOverview(event);
+  }
+}
+
+function stopOverviewDrag() {
+  state.overviewDrag = false;
+}
+
+function jumpFromOverview(event) {
+  const rect = refs.overviewCanvas.getBoundingClientRect();
+  const x = clamp(event.clientX - rect.left, 0, rect.width);
+  const y = clamp(event.clientY - rect.top, 0, rect.height);
+  const metrics = getViewportMetrics();
+  const centerCol = (x / rect.width) * state.data.columnCount;
+  const centerRow = (y / rect.height) * state.data.rows.length;
+
+  state.startCol = centerCol - metrics.visibleCols / 2;
+  state.startRow = centerRow - metrics.visibleRows / 2;
+  clampViewport();
+  state.hover = null;
+  renderAll();
+}
+
+function updateHover(event) {
+  if (!state.data || !event) {
+    state.hover = null;
+    updateStatusBar();
+    return;
+  }
+
+  const rect = refs.alignmentCanvas.getBoundingClientRect();
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+
+  if (x < 0 || y < 0 || x > rect.width || y > rect.height) {
+    state.hover = null;
+    updateStatusBar();
+    return;
+  }
+
+  const column = Math.floor(state.startCol + x / state.cellWidth);
+  const row = Math.floor(state.startRow + y / state.rowHeight);
+
+  if (
+    column < 0 ||
+    row < 0 ||
+    column >= state.data.columnCount ||
+    row >= state.data.rows.length
+  ) {
+    state.hover = null;
+    updateStatusBar();
+    return;
+  }
+
+  const record = state.data.rows[row];
+  const base = record.sequence[column];
+  state.hover = {
+    column,
+    row,
+    record,
+    base,
+    consensus: state.data.consensus.sequence[column],
+  };
+  updateStatusBar();
+}
+
+function clampViewport() {
+  if (!state.data) {
+    return;
+  }
+
+  const metrics = getViewportMetrics();
+  const maxCol = Math.max(0, state.data.columnCount - metrics.visibleCols);
+  const maxRow = Math.max(0, state.data.rows.length - metrics.visibleRows);
+  state.startCol = clamp(state.startCol, 0, maxCol);
+  state.startRow = clamp(state.startRow, 0, maxRow);
+}
+
+function renderAll() {
+  if (!state.data) {
+    return;
+  }
+
+  clampViewport();
+  drawOverview();
+  drawRuler();
+  drawLabels();
+  drawAlignment();
+  updateStatusBar();
+}
+
+function drawOverview() {
+  const ctx = setupCanvas(refs.overviewCanvas);
+  const width = refs.overviewCanvas.clientWidth;
+  const height = refs.overviewCanvas.clientHeight;
+  ctx.clearRect(0, 0, width, height);
+
+  if (!width || !height) {
+    return;
+  }
+
+  ctx.fillStyle = "#fbf8f0";
+  ctx.fillRect(0, 0, width, height);
+
+  const rowStep = height / state.data.rows.length;
+  const columnStep = width / state.data.columnCount;
+
+  for (let rowIndex = 0; rowIndex < state.data.rows.length; rowIndex += 1) {
+    const sequence = state.data.rows[rowIndex].sequence;
+    const y = rowIndex * rowStep;
+
+    for (let columnIndex = 0; columnIndex < state.data.columnCount; columnIndex += 1) {
+      const base = normalizeBase(sequence[columnIndex]);
+      const consensusBase = state.data.consensus.sequence[columnIndex];
+      ctx.fillStyle = cellFillColor(base, consensusBase);
+      ctx.globalAlpha = 0.96;
+      ctx.fillRect(columnIndex * columnStep, y, columnStep + 1, rowStep + 1);
+    }
+  }
+
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = "rgba(29, 39, 51, 0.7)";
+  ctx.lineWidth = 1.25;
+
+  const metrics = getViewportMetrics();
+  const viewportX = state.startCol * columnStep;
+  const viewportY = state.startRow * rowStep;
+  const viewportWidth = metrics.visibleCols * columnStep;
+  const viewportHeight = metrics.visibleRows * rowStep;
+
+  ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
+  ctx.fillRect(viewportX, viewportY, viewportWidth, viewportHeight);
+  ctx.strokeRect(viewportX, viewportY, viewportWidth, viewportHeight);
+}
+
+function drawRuler() {
+  const ctx = setupCanvas(refs.rulerCanvas);
+  const width = refs.rulerCanvas.clientWidth;
+  const height = refs.rulerCanvas.clientHeight;
+  ctx.clearRect(0, 0, width, height);
+
+  if (!width || !height) {
+    return;
+  }
+
+  ctx.fillStyle = "#fffdfa";
+  ctx.fillRect(0, 0, width, height);
+
+  const start = Math.max(0, Math.floor(state.startCol));
+  const end = Math.min(
+    state.data.columnCount,
+    Math.ceil(state.startCol + width / state.cellWidth)
+  );
+  const consensusTop = 34;
+  const consensusHeight = height - consensusTop;
+
+  for (let column = start; column < end; column += 1) {
+    const x = (column - state.startCol) * state.cellWidth;
+    const base = normalizeBase(state.data.consensus.sequence[column]);
+    ctx.fillStyle = baseColor(base);
+    ctx.globalAlpha = 0.9;
+    ctx.fillRect(x, consensusTop, state.cellWidth + 0.6, consensusHeight);
+  }
+
+  ctx.globalAlpha = 1;
+  const tickStep = chooseTickStep(state.cellWidth);
+  ctx.strokeStyle = "rgba(29, 39, 51, 0.16)";
+  ctx.fillStyle = "#5f6874";
+  ctx.lineWidth = 1;
+  ctx.font = '12px "Cascadia Mono", Consolas, monospace';
+  ctx.textBaseline = "middle";
+
+  for (let column = 0; column <= state.data.columnCount; column += tickStep) {
+    if (column < start || column > end) {
+      continue;
+    }
+
+    const x = (column - state.startCol) * state.cellWidth;
+    ctx.beginPath();
+    ctx.moveTo(x + 0.5, 8);
+    ctx.lineTo(x + 0.5, 28);
+    ctx.stroke();
+    ctx.fillText(String(column + 1), x + 4, 16);
+  }
+
+  if (state.cellWidth >= 14) {
+    ctx.font = `600 ${Math.min(14, state.rowHeight * 0.58)}px "Cascadia Mono", Consolas, monospace`;
+    ctx.textAlign = "center";
+    for (let column = start; column < end; column += 1) {
+      const x = (column - state.startCol) * state.cellWidth;
+      const base = normalizeBase(state.data.consensus.sequence[column]);
+      ctx.fillStyle = baseTextColor(base);
+      ctx.fillText(base, x + state.cellWidth / 2, consensusTop + consensusHeight / 2 + 1);
+    }
+    ctx.textAlign = "start";
+  }
+
+  if (state.hover) {
+    const x = (state.hover.column - state.startCol) * state.cellWidth;
+    ctx.fillStyle = "rgba(29, 39, 51, 0.08)";
+    ctx.fillRect(x, 0, state.cellWidth, height);
+    ctx.strokeStyle = "rgba(29, 39, 51, 0.55)";
+    ctx.strokeRect(
+      x + 0.5,
+      consensusTop + 0.5,
+      Math.max(1, state.cellWidth - 1),
+      Math.max(1, consensusHeight - 1)
+    );
+  }
+}
+
+function drawLabels() {
+  const ctx = setupCanvas(refs.labelsCanvas);
+  const width = refs.labelsCanvas.clientWidth;
+  const height = refs.labelsCanvas.clientHeight;
+  ctx.clearRect(0, 0, width, height);
+
+  if (!width || !height) {
+    return;
+  }
+
+  ctx.fillStyle = "#fffdfa";
+  ctx.fillRect(0, 0, width, height);
+  ctx.font = '12px "Cascadia Mono", Consolas, monospace';
+  ctx.textBaseline = "middle";
+
+  const start = Math.max(0, Math.floor(state.startRow));
+  const end = Math.min(
+    state.data.rows.length,
+    Math.ceil(state.startRow + height / state.rowHeight)
+  );
+
+  for (let rowIndex = start; rowIndex < end; rowIndex += 1) {
+    const y = (rowIndex - state.startRow) * state.rowHeight;
+    if (rowIndex % 2 === 0) {
+      ctx.fillStyle = "rgba(29, 39, 51, 0.03)";
+      ctx.fillRect(0, y, width, state.rowHeight);
+    }
+
+    if (state.hover && state.hover.row === rowIndex) {
+      ctx.fillStyle = "rgba(29, 39, 51, 0.08)";
+      ctx.fillRect(0, y, width, state.rowHeight);
+    }
+
+    if (state.rowHeight >= 8) {
+      ctx.fillStyle = "#20303a";
+      const label = ellipsizeText(ctx, state.data.rows[rowIndex].name, width - 16);
+      ctx.fillText(label, 10, y + state.rowHeight / 2);
+    }
+  }
+}
+
+function drawAlignment() {
+  const ctx = setupCanvas(refs.alignmentCanvas);
+  const width = refs.alignmentCanvas.clientWidth;
+  const height = refs.alignmentCanvas.clientHeight;
+  ctx.clearRect(0, 0, width, height);
+
+  if (!width || !height) {
+    return;
+  }
+
+  ctx.fillStyle = "#f8f5ef";
+  ctx.fillRect(0, 0, width, height);
+
+  const firstRow = Math.max(0, Math.floor(state.startRow));
+  const lastRow = Math.min(
+    state.data.rows.length,
+    Math.ceil(state.startRow + height / state.rowHeight)
+  );
+  const firstColumn = Math.max(0, Math.floor(state.startCol));
+  const lastColumn = Math.min(
+    state.data.columnCount,
+    Math.ceil(state.startCol + width / state.cellWidth)
+  );
+
+  for (let rowIndex = firstRow; rowIndex < lastRow; rowIndex += 1) {
+    const y = (rowIndex - state.startRow) * state.rowHeight;
+    if (rowIndex % 2 === 0) {
+      ctx.fillStyle = "rgba(29, 39, 51, 0.018)";
+      ctx.fillRect(0, y, width, state.rowHeight);
+    }
+
+    const sequence = state.data.rows[rowIndex].sequence;
+
+    for (let columnIndex = firstColumn; columnIndex < lastColumn; columnIndex += 1) {
+      const x = (columnIndex - state.startCol) * state.cellWidth;
+      const base = normalizeBase(sequence[columnIndex]);
+      const consensusBase = state.data.consensus.sequence[columnIndex];
+      ctx.fillStyle = cellFillColor(base, consensusBase);
+      ctx.globalAlpha = 1;
+      ctx.fillRect(x, y, state.cellWidth + 0.5, state.rowHeight + 0.5);
+    }
+  }
+
+  ctx.globalAlpha = 1;
+
+  if (state.cellWidth >= 12 && state.rowHeight >= 14) {
+    ctx.font = `600 ${Math.min(14, state.rowHeight * 0.6)}px "Cascadia Mono", Consolas, monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    for (let rowIndex = firstRow; rowIndex < lastRow; rowIndex += 1) {
+      const sequence = state.data.rows[rowIndex].sequence;
+      const y = (rowIndex - state.startRow) * state.rowHeight;
+
+      for (let columnIndex = firstColumn; columnIndex < lastColumn; columnIndex += 1) {
+        const x = (columnIndex - state.startCol) * state.cellWidth;
+        const base = normalizeBase(sequence[columnIndex]);
+        const consensusBase = state.data.consensus.sequence[columnIndex];
+        ctx.fillStyle = cellTextColor(base, consensusBase);
+        ctx.fillText(base, x + state.cellWidth / 2, y + state.rowHeight / 2 + 1);
+      }
+    }
+
+    ctx.textAlign = "start";
+  }
+
+  if (state.cellWidth >= 7 && state.rowHeight >= 8) {
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+    ctx.lineWidth = 1;
+
+    for (let columnIndex = firstColumn; columnIndex < lastColumn; columnIndex += 1) {
+      const x = (columnIndex - state.startCol) * state.cellWidth;
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, height);
+      ctx.stroke();
+    }
+
+    for (let rowIndex = firstRow; rowIndex < lastRow; rowIndex += 1) {
+      const y = (rowIndex - state.startRow) * state.rowHeight;
+      ctx.beginPath();
+      ctx.moveTo(0, y + 0.5);
+      ctx.lineTo(width, y + 0.5);
+      ctx.stroke();
+    }
+  }
+
+  if (state.hover) {
+    const x = (state.hover.column - state.startCol) * state.cellWidth;
+    const y = (state.hover.row - state.startRow) * state.rowHeight;
+
+    ctx.fillStyle = "rgba(29, 39, 51, 0.05)";
+    ctx.fillRect(x, 0, state.cellWidth, height);
+    ctx.fillRect(0, y, width, state.rowHeight);
+
+    ctx.strokeStyle = "rgba(29, 39, 51, 0.76)";
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(
+      x + 0.5,
+      y + 0.5,
+      Math.max(1, state.cellWidth - 1),
+      Math.max(1, state.rowHeight - 1)
+    );
+  }
+}
+
+function updateStatusBar() {
+  if (!state.data) {
+    return;
+  }
+
+  const metrics = getViewportMetrics();
+  const columnStart = Math.floor(state.startCol) + 1;
+  const columnEnd = Math.min(
+    state.data.columnCount,
+    Math.ceil(state.startCol + metrics.visibleCols)
+  );
+  const rowStart = Math.floor(state.startRow) + 1;
+  const rowEnd = Math.min(
+    state.data.rows.length,
+    Math.ceil(state.startRow + metrics.visibleRows)
+  );
+
+  refs.rangeText.textContent = `Columns ${columnStart}-${columnEnd} | Rows ${rowStart}-${rowEnd}`;
+  refs.zoomText.textContent = `Zoom ${state.cellWidth.toFixed(2)} px/base`;
+
+  if (!state.hover) {
+    refs.hoverText.textContent = "Hover a cell to inspect a base.";
+    return;
+  }
+
+  const mismatch = isConsensusMatch(state.hover.base, state.hover.consensus)
+    ? "match"
+    : "mismatch";
+  refs.hoverText.textContent = `${state.hover.record.name} | column ${state.hover.column + 1} | base ${state.hover.base} | consensus ${state.hover.consensus} | ${mismatch}`;
+}
+
+function getViewportMetrics() {
+  const viewportWidth = refs.canvasWrap.clientWidth;
+  const viewportHeight = refs.canvasWrap.clientHeight;
+
+  return {
+    viewportWidth,
+    viewportHeight,
+    visibleCols: viewportWidth / state.cellWidth,
+    visibleRows: viewportHeight / state.rowHeight,
+  };
+}
+
+function setupCanvas(canvas) {
+  const width = Math.max(1, Math.floor(canvas.clientWidth));
+  const height = Math.max(1, Math.floor(canvas.clientHeight));
+  const ratio = window.devicePixelRatio || 1;
+  const scaledWidth = Math.round(width * ratio);
+  const scaledHeight = Math.round(height * ratio);
+
+  if (canvas.width !== scaledWidth || canvas.height !== scaledHeight) {
+    canvas.width = scaledWidth;
+    canvas.height = scaledHeight;
+  }
+
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  return ctx;
+}
+
+function baseColor(base) {
+  return BASE_COLORS[normalizeBase(base)] || BASE_COLORS.N;
+}
+
+function baseTextColor(base) {
+  return BASE_TEXT_COLORS[normalizeBase(base)] || BASE_TEXT_COLORS.N;
+}
+
+function cellFillColor(base, consensusBase) {
+  if (isConsensusMatch(base, consensusBase)) {
+    return normalizeBase(base) === "-" ? MATCH_GAP_FILL_COLOR : MATCH_FILL_COLOR;
+  }
+
+  return baseColor(base);
+}
+
+function cellTextColor(base, consensusBase) {
+  if (isConsensusMatch(base, consensusBase)) {
+    return MATCH_TEXT_COLOR;
+  }
+
+  return baseTextColor(base);
+}
+
+function isConsensusMatch(base, consensusBase) {
+  return normalizeBase(base) === normalizeBase(consensusBase);
+}
+
+function normalizeBase(base) {
+  if (!base) {
+    return "-";
+  }
+
+  const normalized = String(base).toUpperCase();
+  return BASE_COLORS[normalized] ? normalized : "N";
+}
+
+function chooseTickStep(cellWidth) {
+  const steps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+  return steps.find((step) => step * cellWidth >= 72) || 1000;
+}
+
+function ellipsizeText(ctx, text, maxWidth) {
+  if (ctx.measureText(text).width <= maxWidth) {
+    return text;
+  }
+
+  let end = text.length;
+  while (end > 1 && ctx.measureText(`${text.slice(0, end)}...`).width > maxWidth) {
+    end -= 1;
+  }
+  return `${text.slice(0, end)}...`;
+}
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function showNotice(message) {
+  refs.notice.hidden = false;
+  refs.notice.textContent = message;
+}
+
+function hideNotice() {
+  refs.notice.hidden = true;
+  refs.notice.textContent = "";
+}
+
+function fileNameFromPath(path) {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+window.__alignmentViewerTest = {
+  getData() {
+    if (!state.data) {
+      return null;
+    }
+
+    return {
+      consensus: state.data.consensus.sequence,
+      rows: state.data.rows.map((row) => ({
+        name: row.name,
+        sequence: row.sequence,
+      })),
+    };
+  },
+  getState() {
+    if (!state.data) {
+      return null;
+    }
+
+    return {
+      cellWidth: state.cellWidth,
+      rowHeight: state.rowHeight,
+      startCol: state.startCol,
+      startRow: state.startRow,
+      columnCount: state.data.columnCount,
+      rowCount: state.data.rows.length,
+    };
+  },
+  setView(view = {}) {
+    if (!state.data) {
+      return null;
+    }
+
+    if (typeof view.cellWidth === "number") {
+      state.cellWidth = clamp(view.cellWidth, state.minCellWidth, state.maxCellWidth);
+    }
+
+    if (typeof view.rowHeight === "number") {
+      state.rowHeight = clamp(view.rowHeight, state.minRowHeight, state.maxRowHeight);
+    }
+
+    if (typeof view.startCol === "number") {
+      state.startCol = view.startCol;
+    }
+
+    if (typeof view.startRow === "number") {
+      state.startRow = view.startRow;
+    }
+
+    clampViewport();
+    renderAll();
+    return this.getState();
+  },
+};

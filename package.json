@@ -1,0 +1,11 @@
+{
+  "name": "kyseqstudio-alignment-viewer",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.58.2"
+  }
+}

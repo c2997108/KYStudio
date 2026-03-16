@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KYSeqStudio Alignment Viewer</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="./app.js" defer></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="toolbar">
+        <div class="brand">
+          <p class="eyebrow">KYSeqStudio</p>
+          <h1>Multiple Alignment Viewer</h1>
+          <p class="subtitle">
+            Wheel to zoom. Drag to pan. Click the overview to jump across the
+            alignment.
+          </p>
+        </div>
+
+        <div class="toolbar-actions">
+          <label class="file-button">
+            <input
+              id="fileInput"
+              type="file"
+              accept=".mafft,.fasta,.fa,.fas,.aln,text/plain"
+            />
+            <span>Open Alignment</span>
+          </label>
+          <button id="fitButton" type="button">Fit All</button>
+          <button id="detailButton" type="button">1 Base View</button>
+          <button id="resetButton" type="button">Reload Sample</button>
+        </div>
+
+        <div class="stats-card">
+          <div class="stat">
+            <span class="stat-label">File</span>
+            <strong id="fileName">Loading...</strong>
+          </div>
+          <div class="stat-grid">
+            <div class="stat">
+              <span class="stat-label">Reads</span>
+              <strong id="readCount">0</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Columns</span>
+              <strong id="columnCount">0</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Gap Rate</span>
+              <strong id="gapRate">0%</strong>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <section class="overview-panel">
+          <div class="panel-heading">
+            <div>
+              <h2>Overview</h2>
+              <p id="statusText">Preparing alignment canvas...</p>
+            </div>
+            <div class="legend">
+              <span><i class="legend-chip chip-match"></i>Match</span>
+              <span><i class="legend-chip chip-a"></i>A</span>
+              <span><i class="legend-chip chip-c"></i>C</span>
+              <span><i class="legend-chip chip-g"></i>G</span>
+              <span><i class="legend-chip chip-t"></i>T</span>
+              <span><i class="legend-chip chip-gap"></i>Gap diff</span>
+            </div>
+          </div>
+          <canvas id="overviewCanvas" aria-label="Alignment overview"></canvas>
+        </section>
+
+        <section class="viewer-panel">
+          <div class="viewer-grid">
+            <aside class="corner-panel">
+              <div class="corner-copy">
+                <h3>Reads</h3>
+                <p>Consensus is pinned above the matrix.</p>
+              </div>
+            </aside>
+            <canvas id="rulerCanvas" aria-label="Consensus and ruler"></canvas>
+            <canvas id="labelsCanvas" aria-label="Sequence names"></canvas>
+            <div id="canvasWrap" class="canvas-wrap">
+              <canvas id="alignmentCanvas" aria-label="Alignment viewer"></canvas>
+            </div>
+          </div>
+        </section>
+
+        <footer class="status-bar">
+          <span id="hoverText">Hover a cell to inspect a base.</span>
+          <span id="rangeText">Columns 0-0 | Rows 0-0</span>
+          <span id="zoomText">Zoom 0x</span>
+        </footer>
+
+        <div id="notice" class="notice" hidden></div>
+      </main>
+    </div>
+  </body>
+</html>
