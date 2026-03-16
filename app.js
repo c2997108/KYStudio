@@ -356,7 +356,7 @@ async function buildAlignmentFromFastaText(text, sourceName) {
   state.data = createAlignmentData(sourceName, trimmedRows, {
     methodLabel: ALIGNMENT_METHOD_LABEL,
     buildSeconds: elapsedSeconds,
-    panelHint: `Built from ${rawRecords.length} FASTA sequences in the browser. The top row shows the consensus rebuilt from the aligned sequences, and all source sequences remain in the multiple alignment below.`,
+    panelHint: `Built from ${rawRecords.length} FASTA sequences in the browser. The top row shows the consensus.`,
   });
 
   afterDataLoaded();
