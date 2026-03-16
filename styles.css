@@ -45,6 +45,7 @@ body {
 }
 
 .toolbar,
+.input-panel,
 .overview-panel,
 .viewer-panel,
 .status-bar,
@@ -163,12 +164,13 @@ body {
 
 .workspace {
   display: grid;
-  grid-template-rows: 180px minmax(0, 1fr) auto auto;
+  grid-template-rows: 240px 180px minmax(0, 1fr) auto auto;
   gap: 16px;
   min-height: 0;
   flex: 1;
 }
 
+.input-panel,
 .overview-panel,
 .viewer-panel {
   padding: 16px;
@@ -195,6 +197,66 @@ body {
 .panel-heading p {
   margin: 6px 0 0;
   color: var(--muted);
+}
+
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  align-items: center;
+}
+
+.editor-actions button {
+  border: 0;
+  border-radius: 999px;
+  padding: 11px 15px;
+  background: linear-gradient(180deg, #f8f4ea 0%, #ede4cf 100%);
+  color: var(--ink);
+  font: 600 0.92rem/1 Aptos, "Segoe UI", sans-serif;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(91, 70, 25, 0.12);
+}
+
+.editor-actions button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.source-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(91, 70, 25, 0.12);
+  color: var(--accent);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.fasta-editor {
+  width: 100%;
+  min-height: 154px;
+  resize: vertical;
+  border: 0;
+  border-radius: 18px;
+  padding: 16px 18px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #23303a;
+  font: 0.9rem/1.5 "Cascadia Mono", Consolas, monospace;
+  box-shadow: inset 0 0 0 1px rgba(91, 70, 25, 0.12);
+}
+
+.fasta-editor:focus {
+  outline: 2px solid rgba(155, 92, 20, 0.36);
+  outline-offset: 2px;
+}
+
+.fasta-editor:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 
 .legend {
@@ -379,7 +441,7 @@ body {
 
 @media (max-width: 900px) {
   .workspace {
-    grid-template-rows: 200px minmax(480px, 1fr) auto auto;
+    grid-template-rows: 260px 200px minmax(480px, 1fr) auto auto;
   }
 
   .viewer-grid {
@@ -393,7 +455,7 @@ body {
   }
 
   .workspace {
-    grid-template-rows: 180px minmax(520px, 1fr) auto auto;
+    grid-template-rows: 300px 180px minmax(520px, 1fr) auto auto;
   }
 
   .viewer-grid {
@@ -404,6 +466,14 @@ body {
 
   .corner-panel {
     padding: 14px;
+  }
+
+  .panel-heading {
+    flex-direction: column;
+  }
+
+  .editor-actions {
+    justify-content: flex-start;
   }
 
   .stat-grid {

@@ -37,7 +37,7 @@
             />
             <span>Open FASTA</span>
           </label>
-          <button id="buildExampleButton" type="button">Build Clupea Example</button>
+          <button id="buildExampleButton" type="button">Load Clupea Example</button>
           <button id="downloadButton" type="button">Download Alignment</button>
           <button id="fitButton" type="button">Fit All</button>
           <button id="detailButton" type="button">1 Base View</button>
@@ -75,6 +75,29 @@
       </header>
 
       <main class="workspace">
+        <section class="input-panel">
+          <div class="panel-heading">
+            <div>
+              <h2>FASTA Editor</h2>
+              <p>
+                Open or paste FASTA, edit it if needed, then build the multiple
+                alignment from the text below.
+              </p>
+            </div>
+            <div class="editor-actions">
+              <span id="editorSource" class="source-badge">No FASTA loaded</span>
+              <button id="alignTextButton" type="button">Align FASTA Text</button>
+              <button id="clearTextButton" type="button">Clear Text</button>
+            </div>
+          </div>
+          <textarea
+            id="fastaEditor"
+            class="fasta-editor"
+            spellcheck="false"
+            placeholder=">seq_1&#10;ACGTT...&#10;>seq_2&#10;ACGCT..."
+          ></textarea>
+        </section>
+
         <section class="overview-panel">
           <div class="panel-heading">
             <div>

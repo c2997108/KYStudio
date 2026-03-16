@@ -49,6 +49,8 @@ const state = {
   overviewDrag: false,
   hover: null,
   busy: false,
+  fastaDraftName: "",
+  fastaDraftDirty: false,
 };
 
 const refs = {};
@@ -70,10 +72,14 @@ function collectRefs() {
   refs.fileInput = document.getElementById("fileInput");
   refs.fastaInput = document.getElementById("fastaInput");
   refs.buildExampleButton = document.getElementById("buildExampleButton");
+  refs.alignTextButton = document.getElementById("alignTextButton");
+  refs.clearTextButton = document.getElementById("clearTextButton");
   refs.downloadButton = document.getElementById("downloadButton");
   refs.fitButton = document.getElementById("fitButton");
   refs.detailButton = document.getElementById("detailButton");
   refs.resetButton = document.getElementById("resetButton");
+  refs.fastaEditor = document.getElementById("fastaEditor");
+  refs.editorSource = document.getElementById("editorSource");
   refs.fileName = document.getElementById("fileName");
   refs.methodName = document.getElementById("methodName");
   refs.readCount = document.getElementById("readCount");
@@ -105,6 +111,11 @@ function bindEvents() {
   refs.buildExampleButton.addEventListener("click", async () => {
     await loadFastaExample();
   });
+  refs.alignTextButton.addEventListener("click", async () => {
+    await alignFastaEditorText();
+  });
+  refs.clearTextButton.addEventListener("click", clearFastaEditor);
+  refs.fastaEditor.addEventListener("input", handleFastaEditorInput);
   refs.downloadButton.addEventListener("click", downloadCurrentAlignment);
   refs.fitButton.addEventListener("click", fitToScreen);
   refs.detailButton.addEventListener("click", zoomToBase);
@@ -162,10 +173,7 @@ async function loadFastaExample() {
     }
 
     const text = await response.text();
-    await buildAlignmentFromFastaText(
-      text,
-      fileNameFromPath(DEFAULT_FASTA_SAMPLE_PATH)
-    );
+    loadFastaTextIntoEditor(text, fileNameFromPath(DEFAULT_FASTA_SAMPLE_PATH));
   });
 }
 
@@ -196,7 +204,80 @@ async function handleFastaFileSelect(event) {
 
   await runBusyTask(async () => {
     const text = await file.text();
-    await buildAlignmentFromFastaText(text, file.name);
+    loadFastaTextIntoEditor(text, file.name);
+  });
+}
+
+function handleFastaEditorInput() {
+  const hasText = refs.fastaEditor.value.trim().length > 0;
+  state.fastaDraftDirty = hasText;
+  updateFastaEditorMeta();
+  syncActionAvailability();
+}
+
+function loadFastaTextIntoEditor(text, sourceName) {
+  const normalizedText = text.trim();
+  refs.fastaEditor.value = normalizedText ? `${normalizedText}\n` : "";
+  state.fastaDraftName = sourceName || "pasted-fasta.fa";
+  state.fastaDraftDirty = false;
+  updateFastaEditorMeta();
+  syncActionAvailability();
+  refs.fastaEditor.focus();
+  setStatus(
+    `Loaded FASTA text from ${state.fastaDraftName}. Edit it if needed, then click Align FASTA Text.`
+  );
+}
+
+function clearFastaEditor() {
+  refs.fastaEditor.value = "";
+  state.fastaDraftName = "";
+  state.fastaDraftDirty = false;
+  updateFastaEditorMeta();
+  syncActionAvailability();
+  setStatus("FASTA editor cleared.");
+}
+
+function updateFastaEditorMeta() {
+  const hasText = refs.fastaEditor.value.trim().length > 0;
+  if (!hasText) {
+    refs.editorSource.textContent = "No FASTA loaded";
+    return;
+  }
+
+  if (!state.fastaDraftName) {
+    refs.editorSource.textContent = "Pasted FASTA";
+    return;
+  }
+
+  refs.editorSource.textContent = state.fastaDraftDirty
+    ? `${state.fastaDraftName} (edited)`
+    : state.fastaDraftName;
+}
+
+function getEditorSourceName() {
+  if (!state.fastaDraftName) {
+    return "pasted-fasta.fa";
+  }
+
+  if (!state.fastaDraftDirty) {
+    return state.fastaDraftName;
+  }
+
+  const match = /^(.*?)(\.[^.]+)?$/.exec(state.fastaDraftName);
+  const stem = match?.[1] || state.fastaDraftName;
+  const extension = match?.[2] || ".fa";
+  return `${stem}.edited${extension}`;
+}
+
+async function alignFastaEditorText() {
+  const text = refs.fastaEditor.value.trim();
+  if (!text) {
+    showNotice("Paste or open a FASTA file before building an alignment.");
+    return;
+  }
+
+  await runBusyTask(async () => {
+    await buildAlignmentFromFastaText(text, getEditorSourceName());
   });
 }
 
@@ -1796,11 +1877,15 @@ function setBusy(isBusy) {
 
 function syncActionAvailability() {
   const hasData = Boolean(state.data);
+  const hasEditorText = refs.fastaEditor.value.trim().length > 0;
   const disabled = state.busy;
 
   refs.fileInput.disabled = disabled;
   refs.fastaInput.disabled = disabled;
   refs.buildExampleButton.disabled = disabled;
+  refs.alignTextButton.disabled = disabled || !hasEditorText;
+  refs.clearTextButton.disabled = disabled || !hasEditorText;
+  refs.fastaEditor.disabled = disabled;
   refs.resetButton.disabled = disabled;
   refs.fitButton.disabled = !hasData || disabled;
   refs.detailButton.disabled = !hasData || disabled;
@@ -1958,6 +2043,23 @@ window.__alignmentViewerTest = {
   },
   async buildExample() {
     await loadFastaExample();
+    await alignFastaEditorText();
+    return this.getState();
+  },
+  getEditorState() {
+    return {
+      text: refs.fastaEditor.value,
+      sourceLabel: refs.editorSource.textContent,
+      draftName: state.fastaDraftName,
+      dirty: state.fastaDraftDirty,
+    };
+  },
+  async loadExampleText() {
+    await loadFastaExample();
+    return this.getEditorState();
+  },
+  async alignEditor() {
+    await alignFastaEditorText();
     return this.getState();
   },
   setView(view = {}) {

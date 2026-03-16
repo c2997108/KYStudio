@@ -13,8 +13,9 @@ Open `http://localhost:4173`.
 ## Features
 
 - Loads `s_01_01_cluster1_1028reads.fasta.mafft` automatically at startup
-- Builds a multiple alignment in the browser from raw FASTA files
-- Includes `clupea_pallasii.fa` as a one-click FASTA example
+- Builds a multiple alignment in the browser from FASTA text in the editor
+- Opening a FASTA file loads its contents into the editor for manual editing
+- Includes `clupea_pallasii.fa` as a one-click FASTA example loader
 - Accepts local aligned FASTA/MAFFT files and raw `.fasta`, `.fa`, `.fas` files
 - Reorders aligned sequences by an in-browser UPGMA tree and draws the dendrogram at left
 - Mouse wheel zoom centered on the cursor
@@ -26,10 +27,16 @@ Open `http://localhost:4173`.
 
 ## Build Method
 
-- FASTA input uses a center-sequence star alignment in the browser
+- FASTA text from the editor uses a center-sequence star alignment in the browser
 - The seed sequence is chosen by shared k-mer similarity with a median-length tie break
 - Sparse low-coverage columns at both ends are trimmed after alignment
 - The final alignment rows are reordered by a UPGMA tree built from pairwise distances on the aligned sequences
+
+## FASTA Editor Flow
+
+- Open a FASTA file or load the bundled `clupea_pallasii.fa` example
+- Edit, replace, or paste FASTA records directly in the editor text box
+- Click `Align FASTA Text` to build a new multiple alignment from the current text
 
 ## Notes
 
