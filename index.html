@@ -38,9 +38,6 @@
               <span>Open FASTA</span>
             </label>
             <button id="buildExampleButton" type="button" hidden>Load Clupea Example</button>
-            <button id="copyModeButton" type="button" aria-pressed="false">
-              Copy Mode Off
-            </button>
             <button id="downloadButton" type="button">Download Alignment</button>
             <button id="fitButton" type="button">Fit All</button>
             <button id="detailButton" type="button">1 Base View</button>
@@ -108,13 +105,18 @@
               <h2>Alignment</h2>
               <p id="statusText">Preparing alignment canvas...</p>
             </div>
-            <div class="legend">
-              <span><i class="legend-chip chip-match"></i>Match</span>
-              <span><i class="legend-chip chip-a"></i>A</span>
-              <span><i class="legend-chip chip-c"></i>C</span>
-              <span><i class="legend-chip chip-g"></i>G</span>
-              <span><i class="legend-chip chip-t"></i>T</span>
-              <span><i class="legend-chip chip-gap"></i>Gap diff</span>
+            <div class="viewer-tools">
+              <button id="copyModeButton" type="button" aria-pressed="false">
+                Copy Mode Off
+              </button>
+              <div class="legend">
+                <span><i class="legend-chip chip-match"></i>Match</span>
+                <span><i class="legend-chip chip-a"></i>A</span>
+                <span><i class="legend-chip chip-c"></i>C</span>
+                <span><i class="legend-chip chip-g"></i>G</span>
+                <span><i class="legend-chip chip-t"></i>T</span>
+                <span><i class="legend-chip chip-gap"></i>Gap diff</span>
+              </div>
             </div>
           </div>
           <div class="viewer-grid">
