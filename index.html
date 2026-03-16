@@ -9,12 +9,12 @@
   </head>
   <body>
     <div class="app-shell">
-      <header class="toolbar">
-        <div class="brand">
-          <p class="eyebrow">KYSeqStudio</p>
-          <h1>Multiple Alignment Builder</h1>
-        </div>
+      <div class="page-brand brand">
+        <p class="eyebrow">KYSeqStudio</p>
+        <h1>Multiple Alignment Builder</h1>
+      </div>
 
+      <header class="toolbar">
         <div class="toolbar-center">
           <p class="subtitle">
             Build a multiple sequence alignment in the browser from FASTA, or open an existing alignment. Wheel to zoom and drag to pan across the matrix.
@@ -37,14 +37,14 @@
               />
               <span>Open FASTA</span>
             </label>
-            <button id="buildExampleButton" type="button">Load Clupea Example</button>
+            <button id="buildExampleButton" type="button" hidden>Load Clupea Example</button>
             <button id="copyModeButton" type="button" aria-pressed="false">
               Copy Mode Off
             </button>
             <button id="downloadButton" type="button">Download Alignment</button>
             <button id="fitButton" type="button">Fit All</button>
             <button id="detailButton" type="button">1 Base View</button>
-            <button id="resetButton" type="button">Reload MSA Sample</button>
+            <button id="resetButton" type="button" hidden>Reload MSA Sample</button>
           </div>
         </div>
 
