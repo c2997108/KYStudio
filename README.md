@@ -22,6 +22,8 @@ Open `http://localhost:4173`.
 - Drag to pan across the alignment
 - Rebuilds the consensus sequence from the aligned rows and shows it in the pinned top row
 - Keeps the seed sequence inside the multiple alignment rows
+- Click a sequence name to copy it to the clipboard
+- Includes a copy mode that lets you drag across a row or the consensus track to copy bases
 - Base letters appear automatically once the zoom level is high enough
 - Downloads the current alignment as FASTA with a consensus row
 
@@ -39,6 +41,7 @@ Open `http://localhost:4173`.
 - Open a FASTA file or load the bundled `clupea_pallasii.fa` example
 - Edit, replace, or paste FASTA records directly in the editor text box
 - Click `Align FASTA Text` to build a new multiple alignment from the current text
+- Turn on `Copy Mode` if you want left-drag to select and copy sequence or consensus bases instead of panning
 
 ## Notes
 

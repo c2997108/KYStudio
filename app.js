@@ -24,6 +24,9 @@ const BASE_TEXT_COLORS = {
 const MATCH_FILL_COLOR = "#b8b8b8";
 const MATCH_GAP_FILL_COLOR = "#e0e0e0";
 const MATCH_TEXT_COLOR = "#2f2f2f";
+const SELECTION_FILL_COLOR = "rgba(155, 92, 20, 0.22)";
+const SELECTION_STROKE_COLOR = "rgba(155, 92, 20, 0.88)";
+const RULER_CONSENSUS_TOP = 34;
 
 const ALIGNMENT_SCORES = {
   match: 2,
@@ -46,10 +49,15 @@ const state = {
   minRowHeight: 0.35,
   maxRowHeight: 32,
   drag: null,
+  selection: null,
+  selectionDrag: null,
   hover: null,
   busy: false,
   fastaDraftName: "",
   fastaDraftDirty: false,
+  copyMode: false,
+  lastCopiedText: "",
+  lastCopiedLabel: "",
 };
 
 const refs = {};
@@ -63,6 +71,7 @@ async function init() {
   collectRefs();
   bindEvents();
   observeLayout();
+  updateCopyModeUI();
   syncActionAvailability();
   await loadAlignmentSample();
 }
@@ -71,6 +80,7 @@ function collectRefs() {
   refs.fileInput = document.getElementById("fileInput");
   refs.fastaInput = document.getElementById("fastaInput");
   refs.buildExampleButton = document.getElementById("buildExampleButton");
+  refs.copyModeButton = document.getElementById("copyModeButton");
   refs.alignTextButton = document.getElementById("alignTextButton");
   refs.clearTextButton = document.getElementById("clearTextButton");
   refs.downloadButton = document.getElementById("downloadButton");
@@ -109,6 +119,7 @@ function bindEvents() {
   refs.buildExampleButton.addEventListener("click", async () => {
     await loadFastaExample();
   });
+  refs.copyModeButton.addEventListener("click", toggleCopyMode);
   refs.alignTextButton.addEventListener("click", async () => {
     await alignFastaEditorText();
   });
@@ -127,6 +138,12 @@ function bindEvents() {
   refs.alignmentCanvas.addEventListener("pointerup", stopDrag);
   refs.alignmentCanvas.addEventListener("pointercancel", stopDrag);
   refs.alignmentCanvas.addEventListener("pointerleave", handlePointerLeave);
+  refs.rulerCanvas.addEventListener("pointerdown", handleRulerPointerDown);
+  refs.rulerCanvas.addEventListener("pointermove", handleRulerPointerMove);
+  refs.rulerCanvas.addEventListener("pointerup", stopRulerSelection);
+  refs.rulerCanvas.addEventListener("pointercancel", stopRulerSelection);
+  refs.labelsCanvas.addEventListener("click", handleLabelsClick);
+  document.addEventListener("keydown", handleDocumentKeydown);
 }
 
 function observeLayout() {
@@ -228,6 +245,32 @@ function clearFastaEditor() {
   setStatus("FASTA editor cleared.");
 }
 
+function toggleCopyMode() {
+  if (!state.data) {
+    return;
+  }
+
+  state.copyMode = !state.copyMode;
+  if (!state.copyMode) {
+    state.selectionDrag = null;
+  }
+  updateCopyModeUI();
+  renderAll();
+  setStatus(
+    state.copyMode
+      ? "Copy mode enabled. Drag across a row or the consensus track to copy sequence text."
+      : "Copy mode disabled. Drag to pan the alignment."
+  );
+}
+
+function updateCopyModeUI() {
+  refs.copyModeButton.textContent = state.copyMode ? "Copy Mode On" : "Copy Mode Off";
+  refs.copyModeButton.setAttribute("aria-pressed", state.copyMode ? "true" : "false");
+  refs.copyModeButton.classList.toggle("is-active", state.copyMode);
+  refs.alignmentCanvas.classList.toggle("copy-mode", state.copyMode);
+  refs.rulerCanvas.classList.toggle("copy-mode", state.copyMode);
+}
+
 function updateFastaEditorMeta() {
   const hasText = refs.fastaEditor.value.trim().length > 0;
   if (!hasText) {
@@ -325,6 +368,8 @@ async function buildAlignmentFromFastaText(text, sourceName) {
 function afterDataLoaded() {
   state.startCol = 0;
   state.startRow = 0;
+  state.selection = null;
+  state.selectionDrag = null;
   updateSummary();
   fitToScreen();
   syncActionAvailability();
@@ -1233,7 +1278,12 @@ function handleWheel(event) {
 }
 
 function startDrag(event) {
-  if (!state.data || state.busy) {
+  if (!state.data || state.busy || event.button !== 0) {
+    return;
+  }
+
+  if (state.copyMode) {
+    startAlignmentSelection(event);
     return;
   }
 
@@ -1246,9 +1296,19 @@ function startDrag(event) {
     startCol: state.startCol,
     startRow: state.startRow,
   };
+  state.selection = null;
 }
 
-function stopDrag(event) {
+async function stopDrag(event) {
+  if (
+    state.selectionDrag &&
+    state.selectionDrag.surface === "alignment" &&
+    state.selectionDrag.pointerId === event.pointerId
+  ) {
+    await finalizeSelectionDrag();
+    return;
+  }
+
   if (state.drag && state.drag.pointerId === event.pointerId) {
     refs.alignmentCanvas.classList.remove("is-dragging");
     state.drag = null;
@@ -1257,6 +1317,16 @@ function stopDrag(event) {
 
 function handlePointerMove(event) {
   if (!state.data) {
+    return;
+  }
+
+  if (
+    state.selectionDrag &&
+    state.selectionDrag.surface === "alignment" &&
+    state.selectionDrag.pointerId === event.pointerId
+  ) {
+    updateAlignmentSelection(event);
+    renderAll();
     return;
   }
 
@@ -1276,11 +1346,118 @@ function handlePointerMove(event) {
 }
 
 function handlePointerLeave() {
-  if (!state.drag) {
+  if (!state.drag && !state.selectionDrag) {
     state.hover = null;
     updateStatusBar();
     renderAll();
   }
+}
+
+function handleRulerPointerDown(event) {
+  if (!state.data || state.busy || !state.copyMode || event.button !== 0) {
+    return;
+  }
+
+  const hit = getConsensusHit(event);
+  if (!hit) {
+    return;
+  }
+
+  refs.rulerCanvas.setPointerCapture(event.pointerId);
+  state.selectionDrag = {
+    surface: "ruler",
+    pointerId: event.pointerId,
+    anchorCol: hit.column,
+  };
+  state.selection = {
+    type: "consensus",
+    startCol: hit.column,
+    endCol: hit.column,
+  };
+  renderAll();
+}
+
+function handleRulerPointerMove(event) {
+  if (!state.data) {
+    return;
+  }
+
+  if (
+    state.selectionDrag &&
+    state.selectionDrag.surface === "ruler" &&
+    state.selectionDrag.pointerId === event.pointerId
+  ) {
+    updateConsensusSelection(event);
+    renderAll();
+  }
+}
+
+async function stopRulerSelection(event) {
+  if (
+    state.selectionDrag &&
+    state.selectionDrag.surface === "ruler" &&
+    state.selectionDrag.pointerId === event.pointerId
+  ) {
+    await finalizeSelectionDrag();
+  }
+}
+
+function startAlignmentSelection(event) {
+  const hit = getAlignmentHit(event);
+  if (!hit) {
+    return;
+  }
+
+  refs.alignmentCanvas.setPointerCapture(event.pointerId);
+  state.selectionDrag = {
+    surface: "alignment",
+    pointerId: event.pointerId,
+    row: hit.row,
+    anchorCol: hit.column,
+  };
+  state.selection = {
+    type: "row",
+    row: hit.row,
+    startCol: hit.column,
+    endCol: hit.column,
+  };
+  renderAll();
+}
+
+function updateAlignmentSelection(event) {
+  const hit = getAlignmentHit(event, {
+    row: state.selectionDrag.row,
+    clampToBounds: true,
+  });
+  if (!hit) {
+    return;
+  }
+
+  state.selection = {
+    type: "row",
+    row: state.selectionDrag.row,
+    startCol: state.selectionDrag.anchorCol,
+    endCol: hit.column,
+  };
+}
+
+function updateConsensusSelection(event) {
+  const hit = getConsensusHit(event, { clampToBounds: true });
+  if (!hit) {
+    return;
+  }
+
+  state.selection = {
+    type: "consensus",
+    startCol: state.selectionDrag.anchorCol,
+    endCol: hit.column,
+  };
+}
+
+async function finalizeSelectionDrag() {
+  state.selectionDrag = null;
+  await copySelectionToClipboard();
+  renderAll();
 }
 
 function updateHover(event) {
@@ -1326,6 +1503,128 @@ function updateHover(event) {
   updateStatusBar();
 }
 
+async function handleLabelsClick(event) {
+  if (!state.data || state.busy) {
+    return;
+  }
+
+  const row = getLabelRow(event);
+  if (row == null) {
+    return;
+  }
+
+  const record = state.data.rows[row];
+  await copyTextToClipboard(record.name, {
+    label: `name ${record.name}`,
+    status: `Copied sequence name: ${record.name}`,
+  });
+}
+
+function handleDocumentKeydown(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "c") {
+    return;
+  }
+
+  const activeElement = document.activeElement;
+  if (
+    activeElement &&
+    (activeElement.tagName === "TEXTAREA" ||
+      activeElement.tagName === "INPUT" ||
+      activeElement.isContentEditable)
+  ) {
+    return;
+  }
+
+  if (!state.selection) {
+    return;
+  }
+
+  event.preventDefault();
+  void copySelectionToClipboard();
+}
+
+function getAlignmentHit(event, options = {}) {
+  if (!state.data) {
+    return null;
+  }
+
+  const rect = refs.alignmentCanvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) {
+    return null;
+  }
+
+  const x = clamp(event.clientX - rect.left, 0, rect.width - 1);
+  const y = clamp(event.clientY - rect.top, 0, rect.height - 1);
+  const rawColumn = Math.floor(state.startCol + x / state.cellWidth);
+  const rawRow =
+    typeof options.row === "number"
+      ? options.row
+      : Math.floor(state.startRow + y / state.rowHeight);
+
+  if (
+    !options.clampToBounds &&
+    (rawColumn < 0 ||
+      rawColumn >= state.data.columnCount ||
+      rawRow < 0 ||
+      rawRow >= state.data.rows.length)
+  ) {
+    return null;
+  }
+
+  const column = clamp(rawColumn, 0, state.data.columnCount - 1);
+  const row = clamp(rawRow, 0, state.data.rows.length - 1);
+
+  return { row, column };
+}
+
+function getConsensusHit(event, options = {}) {
+  if (!state.data) {
+    return null;
+  }
+
+  const rect = refs.rulerCanvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) {
+    return null;
+  }
+
+  const x = clamp(event.clientX - rect.left, 0, rect.width - 1);
+  const y = event.clientY - rect.top;
+  if (y < RULER_CONSENSUS_TOP || y > rect.height) {
+    return null;
+  }
+
+  const rawColumn = Math.floor(state.startCol + x / state.cellWidth);
+  if (!options.clampToBounds && (rawColumn < 0 || rawColumn >= state.data.columnCount)) {
+    return null;
+  }
+
+  const column = clamp(rawColumn, 0, state.data.columnCount - 1);
+  return { column };
+}
+
+function getLabelRow(event) {
+  if (!state.data) {
+    return null;
+  }
+
+  const rect = refs.labelsCanvas.getBoundingClientRect();
+  if (!rect.width || !rect.height) {
+    return null;
+  }
+
+  const y = event.clientY - rect.top;
+  if (y < 0 || y > rect.height) {
+    return null;
+  }
+
+  const row = Math.floor(state.startRow + y / state.rowHeight);
+  if (row < 0 || row >= state.data.rows.length) {
+    return null;
+  }
+
+  return row;
+}
+
 function clampViewport() {
   if (!state.data) {
     return;
@@ -1352,6 +1651,23 @@ function renderAll() {
   updateStatusBar();
 }
 
+function getNormalizedSelection() {
+  if (!state.selection) {
+    return null;
+  }
+
+  return {
+    ...state.selection,
+    startCol: Math.min(state.selection.startCol, state.selection.endCol),
+    endCol: Math.max(state.selection.startCol, state.selection.endCol),
+  };
+}
+
+function isSelectedRow(rowIndex) {
+  const selection = getNormalizedSelection();
+  return Boolean(selection && selection.type === "row" && selection.row === rowIndex);
+}
+
 function drawRuler() {
   const ctx = setupCanvas(refs.rulerCanvas);
   const width = refs.rulerCanvas.clientWidth;
@@ -1370,7 +1686,7 @@ function drawRuler() {
     state.data.columnCount,
     Math.ceil(state.startCol + width / state.cellWidth)
   );
-  const consensusTop = 34;
+  const consensusTop = RULER_CONSENSUS_TOP;
   const consensusHeight = height - consensusTop;
 
   for (let column = start; column < end; column += 1) {
@@ -1423,6 +1739,22 @@ function drawRuler() {
       x + 0.5,
       consensusTop + 0.5,
       Math.max(1, state.cellWidth - 1),
+      Math.max(1, consensusHeight - 1)
+    );
+  }
+
+  const selection = getNormalizedSelection();
+  if (selection) {
+    const left = (selection.startCol - state.startCol) * state.cellWidth;
+    const selectionWidth = (selection.endCol - selection.startCol + 1) * state.cellWidth;
+    ctx.fillStyle = SELECTION_FILL_COLOR;
+    ctx.fillRect(left, consensusTop, selectionWidth, consensusHeight);
+    ctx.strokeStyle = SELECTION_STROKE_COLOR;
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(
+      left + 0.5,
+      consensusTop + 0.5,
+      Math.max(1, selectionWidth - 1),
       Math.max(1, consensusHeight - 1)
     );
   }
@@ -1545,6 +1877,11 @@ function drawLabels() {
       ctx.fillRect(0, y, width, state.rowHeight);
     }
 
+    if (isSelectedRow(rowIndex)) {
+      ctx.fillStyle = "rgba(155, 92, 20, 0.12)";
+      ctx.fillRect(0, y, width, state.rowHeight);
+    }
+
     if (state.rowHeight >= 8) {
       ctx.fillStyle = "#20303a";
       const label = ellipsizeText(ctx, state.data.rows[rowIndex].name, width - 16);
@@ -1565,6 +1902,8 @@ function drawAlignment() {
 
   ctx.fillStyle = "#f8f5ef";
   ctx.fillRect(0, 0, width, height);
+
+  const selection = getNormalizedSelection();
 
   const firstRow = Math.max(0, Math.floor(state.startRow));
   const lastRow = Math.min(
@@ -1597,6 +1936,29 @@ function drawAlignment() {
   }
 
   ctx.globalAlpha = 1;
+
+  if (selection) {
+    const left = (selection.startCol - state.startCol) * state.cellWidth;
+    const selectionWidth = (selection.endCol - selection.startCol + 1) * state.cellWidth;
+    ctx.fillStyle = SELECTION_FILL_COLOR;
+    if (selection.type === "row") {
+      const top = (selection.row - state.startRow) * state.rowHeight;
+      ctx.fillRect(left, top, selectionWidth, state.rowHeight);
+      ctx.strokeStyle = SELECTION_STROKE_COLOR;
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(
+        left + 0.5,
+        top + 0.5,
+        Math.max(1, selectionWidth - 1),
+        Math.max(1, state.rowHeight - 1)
+      );
+    } else {
+      ctx.fillRect(left, 0, selectionWidth, height);
+      ctx.strokeStyle = SELECTION_STROKE_COLOR;
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(left + 0.5, 0.5, Math.max(1, selectionWidth - 1), Math.max(1, height - 1));
+    }
+  }
 
   if (state.cellWidth >= 12 && state.rowHeight >= 14) {
     ctx.font = `600 ${Math.min(14, state.rowHeight * 0.6)}px "Cascadia Mono", Consolas, monospace`;
@@ -1684,8 +2046,16 @@ function updateStatusBar() {
     return;
   }
 
+  const selection = getNormalizedSelection();
+  if (selection) {
+    refs.hoverText.textContent = `Selected ${describeSelection(selection)}`;
+    return;
+  }
+
   if (!state.hover) {
-    refs.hoverText.textContent = "Hover a cell to inspect a base.";
+    refs.hoverText.textContent = state.copyMode
+      ? "Copy mode: click a name to copy it, or drag across sequence cells to copy bases."
+      : "Hover a cell to inspect a base.";
     return;
   }
 
@@ -1723,6 +2093,99 @@ function setupCanvas(canvas) {
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.imageSmoothingEnabled = false;
   return ctx;
+}
+
+async function copySelectionToClipboard() {
+  const selection = getNormalizedSelection();
+  if (!selection || !state.data) {
+    return false;
+  }
+
+  const text = getSelectionText(selection);
+  if (!text) {
+    return false;
+  }
+
+  const label = describeSelection(selection);
+  return copyTextToClipboard(text, {
+    label,
+    status: `Copied ${label}.`,
+  });
+}
+
+function getSelectionText(selection) {
+  if (selection.type === "consensus") {
+    return state.data.consensus.sequence.slice(selection.startCol, selection.endCol + 1);
+  }
+
+  return state.data.rows[selection.row].sequence.slice(selection.startCol, selection.endCol + 1);
+}
+
+function describeSelection(selection) {
+  const start = selection.startCol + 1;
+  const end = selection.endCol + 1;
+  const length = selection.endCol - selection.startCol + 1;
+
+  if (selection.type === "consensus") {
+    return `consensus columns ${start}-${end} (${length} bp)`;
+  }
+
+  const record = state.data.rows[selection.row];
+  return `${record.name} columns ${start}-${end} (${length} bp)`;
+}
+
+async function copyTextToClipboard(text, details = {}) {
+  if (!text) {
+    return false;
+  }
+
+  let copied = false;
+
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    }
+  } catch (error) {
+    console.warn("Clipboard API copy failed, falling back.", error);
+  }
+
+  if (!copied) {
+    copied = fallbackCopyText(text);
+  }
+
+  if (!copied) {
+    showNotice("Copy failed. Your browser blocked clipboard access.");
+    return false;
+  }
+
+  state.lastCopiedText = text;
+  state.lastCopiedLabel = details.label || "";
+  if (details.status) {
+    setStatus(details.status);
+  }
+  updateStatusBar();
+  return true;
+}
+
+function fallbackCopyText(text) {
+  const helper = document.createElement("textarea");
+  helper.value = text;
+  helper.setAttribute("readonly", "true");
+  helper.style.position = "fixed";
+  helper.style.left = "-9999px";
+  helper.style.top = "0";
+  document.body.appendChild(helper);
+  helper.select();
+
+  let copied = false;
+  try {
+    copied = document.execCommand("copy");
+  } finally {
+    helper.remove();
+  }
+
+  return copied;
 }
 
 function baseColor(base) {
@@ -1797,6 +2260,7 @@ function syncActionAvailability() {
   refs.fileInput.disabled = disabled;
   refs.fastaInput.disabled = disabled;
   refs.buildExampleButton.disabled = disabled;
+  refs.copyModeButton.disabled = !hasData || disabled;
   refs.alignTextButton.disabled = disabled || !hasEditorText;
   refs.clearTextButton.disabled = disabled || !hasEditorText;
   refs.fastaEditor.disabled = disabled;
@@ -1807,6 +2271,7 @@ function syncActionAvailability() {
 
   refs.alignmentFileButton.classList.toggle("is-disabled", disabled);
   refs.fastaFileButton.classList.toggle("is-disabled", disabled);
+  updateCopyModeUI();
 }
 
 function setStatus(message) {
@@ -1975,6 +2440,21 @@ window.__alignmentViewerTest = {
   async alignEditor() {
     await alignFastaEditorText();
     return this.getState();
+  },
+  getInteractionState() {
+    return {
+      copyMode: state.copyMode,
+      selection: getNormalizedSelection(),
+      lastCopiedText: state.lastCopiedText,
+      lastCopiedLabel: state.lastCopiedLabel,
+    };
+  },
+  setCopyMode(enabled) {
+    state.copyMode = Boolean(enabled);
+    updateCopyModeUI();
+    updateStatusBar();
+    renderAll();
+    return this.getInteractionState();
   },
   setView(view = {}) {
     if (!state.data) {
