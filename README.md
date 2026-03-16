@@ -19,6 +19,7 @@ Open `http://localhost:4173`.
 - Mouse wheel zoom centered on the cursor
 - Drag to pan across the alignment
 - Overview minimap with clickable viewport jump
+- Shows the generated consensus sequence in the pinned top row above the alignment
 - Base letters appear automatically once the zoom level is high enough
 - Downloads the current alignment as FASTA with a consensus row
 

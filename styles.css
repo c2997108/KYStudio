@@ -284,9 +284,29 @@ body {
   font-size: 1rem;
 }
 
+.corner-copy #topRowMeta {
+  margin: 4px 0 0;
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
 .corner-copy p {
   margin: 6px 0 0;
   color: var(--muted);
+}
+
+.consensus-preview {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.72);
+  color: #23303a;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  word-break: break-all;
+  min-height: 56px;
 }
 
 .canvas-wrap {

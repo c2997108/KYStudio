@@ -81,6 +81,9 @@ function collectRefs() {
   refs.gapRate = document.getElementById("gapRate");
   refs.buildTime = document.getElementById("buildTime");
   refs.statusText = document.getElementById("statusText");
+  refs.topRowTitle = document.getElementById("topRowTitle");
+  refs.topRowMeta = document.getElementById("topRowMeta");
+  refs.consensusPreview = document.getElementById("consensusPreview");
   refs.panelHint = document.getElementById("panelHint");
   refs.overviewCanvas = document.getElementById("overviewCanvas");
   refs.rulerCanvas = document.getElementById("rulerCanvas");
@@ -836,6 +839,7 @@ function updateSummary() {
 
   refs.fileName.textContent = state.data.sourceName;
   refs.methodName.textContent = state.data.methodLabel;
+  refs.topRowTitle.textContent = "Consensus";
   refs.readCount.textContent = state.data.rows.length.toLocaleString();
   refs.columnCount.textContent = state.data.columnCount.toLocaleString();
   refs.gapRate.textContent = `${(state.data.gapRate * 100).toFixed(1)}%`;
@@ -1065,6 +1069,7 @@ function renderAll() {
   }
 
   clampViewport();
+  updateConsensusHeader();
   drawOverview();
   drawRuler();
   drawLabels();
@@ -1489,6 +1494,28 @@ function setStatus(message) {
   refs.statusText.textContent = message;
 }
 
+function updateConsensusHeader() {
+  if (!state.data) {
+    refs.topRowMeta.textContent = "Columns 1-1";
+    refs.consensusPreview.textContent = "-";
+    return;
+  }
+
+  const metrics = getViewportMetrics();
+  const startColumn = Math.max(0, Math.floor(state.startCol));
+  const endColumn = Math.min(
+    state.data.columnCount,
+    Math.ceil(state.startCol + metrics.visibleCols)
+  );
+  const visibleConsensus = state.data.consensus.sequence.slice(startColumn, endColumn);
+
+  refs.topRowMeta.textContent = `Columns ${startColumn + 1}-${Math.max(
+    startColumn + 1,
+    endColumn
+  )}`;
+  refs.consensusPreview.textContent = formatConsensusPreview(visibleConsensus);
+}
+
 function showNotice(message) {
   refs.notice.hidden = false;
   refs.notice.textContent = message;
@@ -1506,6 +1533,23 @@ function fileNameFromPath(path) {
 
 function formatSeconds(seconds) {
   return `${seconds.toFixed(seconds >= 10 ? 1 : 2)} s`;
+}
+
+function formatConsensusPreview(sequence) {
+  if (!sequence) {
+    return "-";
+  }
+
+  const maxLength = 72;
+  if (sequence.length <= maxLength) {
+    return groupBases(sequence);
+  }
+
+  return `${groupBases(sequence.slice(0, maxLength))}...`;
+}
+
+function groupBases(sequence) {
+  return sequence.replace(/(.{10})/g, "$1 ").trim();
 }
 
 function yieldToBrowser() {
