@@ -87,6 +87,7 @@ function collectRefs() {
   refs.panelHint = document.getElementById("panelHint");
   refs.overviewCanvas = document.getElementById("overviewCanvas");
   refs.rulerCanvas = document.getElementById("rulerCanvas");
+  refs.treeCanvas = document.getElementById("treeCanvas");
   refs.labelsCanvas = document.getElementById("labelsCanvas");
   refs.canvasWrap = document.getElementById("canvasWrap");
   refs.alignmentCanvas = document.getElementById("alignmentCanvas");
@@ -147,7 +148,7 @@ async function loadAlignmentSample() {
     applyAlignmentText(text, fileNameFromPath(DEFAULT_ALIGNMENT_SAMPLE_PATH), {
       methodLabel: "Loaded pre-aligned FASTA/MAFFT",
       panelHint:
-        "Consensus is pinned above the matrix. This dataset was loaded as an existing alignment.",
+        "Consensus is pinned above the matrix. Rows are reordered by the UPGMA tree drawn at left.",
     });
   });
 }
@@ -181,7 +182,7 @@ async function handleAlignmentFileSelect(event) {
     applyAlignmentText(text, file.name, {
       methodLabel: "Loaded user alignment",
       panelHint:
-        "Consensus is pinned above the matrix. This dataset was opened as an existing alignment.",
+        "Consensus is pinned above the matrix. Rows are reordered by the UPGMA tree drawn at left.",
     });
   });
 }
@@ -241,7 +242,7 @@ async function buildAlignmentFromFastaText(text, sourceName) {
   state.data = createAlignmentData(sourceName, trimmedRows, {
     methodLabel: ALIGNMENT_METHOD_LABEL,
     buildSeconds: elapsedSeconds,
-    panelHint: `Built from ${rawRecords.length} FASTA sequences in the browser. Seed: ${centerRecord?.name || "unknown"}.`,
+    panelHint: `Built from ${rawRecords.length} FASTA sequences in the browser, then ordered by the UPGMA tree at left. Seed: ${centerRecord?.name || "unknown"}.`,
   });
 
   afterDataLoaded();
@@ -755,9 +756,11 @@ function createAlignmentData(sourceName, rows, options = {}) {
     (options.consensusSequence ||
       buildConsensus(normalizedRows.map((row) => row.sequence))).padEnd(width, "-")
   );
+  const tree = buildUpgmaTree(normalizedRows);
+  const orderedRows = tree.leafOrder.map((sequenceIndex) => normalizedRows[sequenceIndex]);
 
   let gapCount = 0;
-  for (const row of normalizedRows) {
+  for (const row of orderedRows) {
     for (const base of row.sequence) {
       if (base === "-") {
         gapCount += 1;
@@ -771,16 +774,248 @@ function createAlignmentData(sourceName, rows, options = {}) {
       name: "consensus",
       sequence: consensusSequence,
     },
-    rows: normalizedRows,
+    rows: orderedRows,
+    tree,
     columnCount: width,
-    gapRate: gapCount / (normalizedRows.length * width),
+    gapRate: gapCount / (orderedRows.length * width),
     methodLabel: options.methodLabel || "Loaded alignment",
     buildSeconds:
       typeof options.buildSeconds === "number" ? options.buildSeconds : null,
     panelHint:
       options.panelHint ||
-      "Consensus is pinned above the matrix.",
+      "Consensus is pinned above the matrix, and rows are ordered by the UPGMA tree at left.",
   };
+}
+
+function buildUpgmaTree(rows) {
+  const leaves = rows.map((row, sequenceIndex) => ({
+    id: sequenceIndex,
+    type: "leaf",
+    sequenceIndex,
+    name: row.name,
+    height: 0,
+    size: 1,
+    minOriginalIndex: row.originalIndex ?? sequenceIndex,
+  }));
+
+  if (leaves.length === 1) {
+    const root = leaves[0];
+    const leafOrder = assignTreeRows(root);
+    return {
+      root,
+      leafOrder,
+      maxHeight: 0,
+    };
+  }
+
+  const clusters = new Map(
+    leaves.map((leaf) => [
+      leaf.id,
+      {
+        id: leaf.id,
+        node: leaf,
+        size: 1,
+        minOriginalIndex: leaf.minOriginalIndex,
+      },
+    ])
+  );
+  const distances = new Map();
+
+  for (let left = 0; left < rows.length; left += 1) {
+    for (let right = left + 1; right < rows.length; right += 1) {
+      distances.set(
+        pairKey(left, right),
+        computeSequenceDistance(rows[left].sequence, rows[right].sequence)
+      );
+    }
+  }
+
+  let nextId = rows.length;
+
+  while (clusters.size > 1) {
+    const clusterIds = [...clusters.keys()];
+    let bestLeft = null;
+    let bestRight = null;
+    let bestDistance = Number.POSITIVE_INFINITY;
+
+    for (let leftIndex = 0; leftIndex < clusterIds.length; leftIndex += 1) {
+      for (let rightIndex = leftIndex + 1; rightIndex < clusterIds.length; rightIndex += 1) {
+        const leftId = clusterIds[leftIndex];
+        const rightId = clusterIds[rightIndex];
+        const distance = distances.get(pairKey(leftId, rightId));
+        const leftCluster = clusters.get(leftId);
+        const rightCluster = clusters.get(rightId);
+
+        if (
+          distance < bestDistance - 1e-12 ||
+          (Math.abs(distance - bestDistance) <= 1e-12 &&
+            compareClusterPairs(
+              leftCluster,
+              rightCluster,
+              bestLeft ? clusters.get(bestLeft) : null,
+              bestRight ? clusters.get(bestRight) : null
+            ) < 0)
+        ) {
+          bestDistance = distance;
+          bestLeft = leftId;
+          bestRight = rightId;
+        }
+      }
+    }
+
+    const leftCluster = clusters.get(bestLeft);
+    const rightCluster = clusters.get(bestRight);
+    const [leftNode, rightNode] = orderChildNodes(
+      leftCluster.node,
+      rightCluster.node
+    );
+    const mergedNode = {
+      id: nextId,
+      type: "internal",
+      left: leftNode,
+      right: rightNode,
+      height: bestDistance / 2,
+      size: leftCluster.size + rightCluster.size,
+      minOriginalIndex: Math.min(
+        leftCluster.minOriginalIndex,
+        rightCluster.minOriginalIndex
+      ),
+    };
+    const mergedCluster = {
+      id: nextId,
+      node: mergedNode,
+      size: mergedNode.size,
+      minOriginalIndex: mergedNode.minOriginalIndex,
+    };
+
+    clusters.delete(bestLeft);
+    clusters.delete(bestRight);
+
+    for (const otherId of clusters.keys()) {
+      const distanceToLeft = distances.get(pairKey(bestLeft, otherId));
+      const distanceToRight = distances.get(pairKey(bestRight, otherId));
+      const mergedDistance =
+        (distanceToLeft * leftCluster.size + distanceToRight * rightCluster.size) /
+        (leftCluster.size + rightCluster.size);
+      distances.set(pairKey(nextId, otherId), mergedDistance);
+    }
+
+    clusters.set(nextId, mergedCluster);
+    nextId += 1;
+  }
+
+  const root = [...clusters.values()][0].node;
+  const leafOrder = assignTreeRows(root);
+  return {
+    root,
+    leafOrder,
+    maxHeight: root.height,
+  };
+}
+
+function computeSequenceDistance(leftSequence, rightSequence) {
+  let comparableColumns = 0;
+  let differences = 0;
+
+  for (let index = 0; index < leftSequence.length; index += 1) {
+    const leftBase = normalizeBase(leftSequence[index]);
+    const rightBase = normalizeBase(rightSequence[index]);
+
+    if (leftBase === "-" && rightBase === "-") {
+      continue;
+    }
+
+    comparableColumns += 1;
+
+    if (leftBase === rightBase) {
+      continue;
+    }
+
+    if (leftBase === "N" || rightBase === "N") {
+      differences += 0.5;
+      continue;
+    }
+
+    differences += 1;
+  }
+
+  return comparableColumns ? differences / comparableColumns : 0;
+}
+
+function pairKey(leftId, rightId) {
+  return leftId < rightId ? `${leftId}:${rightId}` : `${rightId}:${leftId}`;
+}
+
+function compareClusterPairs(leftA, rightA, leftB, rightB) {
+  if (!leftB || !rightB) {
+    return -1;
+  }
+
+  const pairA = clusterPairSignature(leftA, rightA);
+  const pairB = clusterPairSignature(leftB, rightB);
+
+  if (pairA[0] !== pairB[0]) {
+    return pairA[0] - pairB[0];
+  }
+  if (pairA[1] !== pairB[1]) {
+    return pairA[1] - pairB[1];
+  }
+  if (pairA[2] !== pairB[2]) {
+    return pairA[2] - pairB[2];
+  }
+  return pairA[3] - pairB[3];
+}
+
+function clusterPairSignature(leftCluster, rightCluster) {
+  const ordered = [leftCluster, rightCluster].sort((left, right) =>
+    compareClusterNodes(left.node, right.node)
+  );
+  return [
+    ordered[0].minOriginalIndex,
+    ordered[1].minOriginalIndex,
+    ordered[0].size,
+    ordered[1].size,
+  ];
+}
+
+function orderChildNodes(leftNode, rightNode) {
+  return compareClusterNodes(leftNode, rightNode) <= 0
+    ? [leftNode, rightNode]
+    : [rightNode, leftNode];
+}
+
+function compareClusterNodes(leftNode, rightNode) {
+  if (leftNode.minOriginalIndex !== rightNode.minOriginalIndex) {
+    return leftNode.minOriginalIndex - rightNode.minOriginalIndex;
+  }
+  if (leftNode.size !== rightNode.size) {
+    return leftNode.size - rightNode.size;
+  }
+  return leftNode.id - rightNode.id;
+}
+
+function assignTreeRows(root) {
+  const leafOrder = [];
+
+  function walk(node) {
+    if (node.type === "leaf") {
+      node.rowIndex = leafOrder.length;
+      node.minRowIndex = node.rowIndex;
+      node.maxRowIndex = node.rowIndex;
+      node.centerRow = node.rowIndex;
+      leafOrder.push(node.sequenceIndex);
+      return;
+    }
+
+    walk(node.left);
+    walk(node.right);
+    node.minRowIndex = node.left.minRowIndex;
+    node.maxRowIndex = node.right.maxRowIndex;
+    node.centerRow = (node.left.centerRow + node.right.centerRow) / 2;
+  }
+
+  walk(root);
+  return leafOrder;
 }
 
 function normalizeSequence(sequence) {
@@ -1072,6 +1307,7 @@ function renderAll() {
   updateConsensusHeader();
   drawOverview();
   drawRuler();
+  drawTree();
   drawLabels();
   drawAlignment();
   updateStatusBar();
@@ -1195,6 +1431,90 @@ function drawRuler() {
       Math.max(1, consensusHeight - 1)
     );
   }
+}
+
+function drawTree() {
+  const ctx = setupCanvas(refs.treeCanvas);
+  const width = refs.treeCanvas.clientWidth;
+  const height = refs.treeCanvas.clientHeight;
+  ctx.clearRect(0, 0, width, height);
+
+  if (!width || !height || !state.data?.tree?.root) {
+    return;
+  }
+
+  ctx.fillStyle = "#fffdfa";
+  ctx.fillRect(0, 0, width, height);
+
+  const visibleStart = Math.max(0, Math.floor(state.startRow));
+  const visibleEnd = Math.min(
+    state.data.rows.length,
+    Math.ceil(state.startRow + height / state.rowHeight)
+  );
+
+  for (let rowIndex = visibleStart; rowIndex < visibleEnd; rowIndex += 1) {
+    const y = (rowIndex - state.startRow) * state.rowHeight;
+    if (rowIndex % 2 === 0) {
+      ctx.fillStyle = "rgba(29, 39, 51, 0.03)";
+      ctx.fillRect(0, y, width, state.rowHeight);
+    }
+
+    if (state.hover && state.hover.row === rowIndex) {
+      ctx.fillStyle = "rgba(29, 39, 51, 0.08)";
+      ctx.fillRect(0, y, width, state.rowHeight);
+    }
+  }
+
+  const paddingLeft = 14;
+  const paddingRight = 12;
+  const innerWidth = Math.max(16, width - paddingLeft - paddingRight);
+  const maxHeight = Math.max(state.data.tree.maxHeight, 0.001);
+
+  ctx.strokeStyle = "#7f8b96";
+  ctx.lineWidth = Math.max(1, Math.min(2, state.rowHeight * 0.16));
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  function nodeX(node) {
+    if (node.type === "leaf") {
+      return width - paddingRight;
+    }
+    return paddingLeft + innerWidth * (1 - node.height / maxHeight);
+  }
+
+  function nodeY(node) {
+    return (node.centerRow - state.startRow + 0.5) * state.rowHeight;
+  }
+
+  function drawNode(node) {
+    if (node.maxRowIndex < visibleStart - 1 || node.minRowIndex > visibleEnd) {
+      return;
+    }
+
+    if (node.type === "leaf") {
+      return;
+    }
+
+    drawNode(node.left);
+    drawNode(node.right);
+
+    const parentX = nodeX(node);
+    const leftX = nodeX(node.left);
+    const rightX = nodeX(node.right);
+    const leftY = nodeY(node.left);
+    const rightY = nodeY(node.right);
+
+    ctx.beginPath();
+    ctx.moveTo(parentX, leftY);
+    ctx.lineTo(parentX, rightY);
+    ctx.moveTo(parentX, leftY);
+    ctx.lineTo(leftX, leftY);
+    ctx.moveTo(parentX, rightY);
+    ctx.lineTo(rightX, rightY);
+    ctx.stroke();
+  }
+
+  drawNode(state.data.tree.root);
 }
 
 function drawLabels() {
@@ -1611,6 +1931,7 @@ window.__alignmentViewerTest = {
       sourceName: state.data.sourceName,
       methodLabel: state.data.methodLabel,
       consensus: state.data.consensus.sequence,
+      treeMaxHeight: state.data.tree?.maxHeight ?? 0,
       rows: state.data.rows.map((row) => ({
         name: row.name,
         sequence: row.sequence,
@@ -1632,6 +1953,7 @@ window.__alignmentViewerTest = {
       rowCount: state.data.rows.length,
       sourceName: state.data.sourceName,
       methodLabel: state.data.methodLabel,
+      treeMaxHeight: state.data.tree?.maxHeight ?? 0,
     };
   },
   async buildExample() {

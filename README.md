@@ -16,6 +16,7 @@ Open `http://localhost:4173`.
 - Builds a multiple alignment in the browser from raw FASTA files
 - Includes `clupea_pallasii.fa` as a one-click FASTA example
 - Accepts local aligned FASTA/MAFFT files and raw `.fasta`, `.fa`, `.fas` files
+- Reorders aligned sequences by an in-browser UPGMA tree and draws the dendrogram at left
 - Mouse wheel zoom centered on the cursor
 - Drag to pan across the alignment
 - Overview minimap with clickable viewport jump
@@ -28,6 +29,7 @@ Open `http://localhost:4173`.
 - FASTA input uses a center-sequence star alignment in the browser
 - The seed sequence is chosen by shared k-mer similarity with a median-length tie break
 - Sparse low-coverage columns at both ends are trimmed after alignment
+- The final alignment rows are reordered by a UPGMA tree built from pairwise distances on the aligned sequences
 
 ## Notes
 
