@@ -46,7 +46,6 @@ const state = {
   minRowHeight: 0.35,
   maxRowHeight: 32,
   drag: null,
-  overviewDrag: false,
   hover: null,
   busy: false,
   fastaDraftName: "",
@@ -91,7 +90,6 @@ function collectRefs() {
   refs.topRowMeta = document.getElementById("topRowMeta");
   refs.consensusPreview = document.getElementById("consensusPreview");
   refs.panelHint = document.getElementById("panelHint");
-  refs.overviewCanvas = document.getElementById("overviewCanvas");
   refs.rulerCanvas = document.getElementById("rulerCanvas");
   refs.treeCanvas = document.getElementById("treeCanvas");
   refs.labelsCanvas = document.getElementById("labelsCanvas");
@@ -129,12 +127,6 @@ function bindEvents() {
   refs.alignmentCanvas.addEventListener("pointerup", stopDrag);
   refs.alignmentCanvas.addEventListener("pointercancel", stopDrag);
   refs.alignmentCanvas.addEventListener("pointerleave", handlePointerLeave);
-
-  refs.overviewCanvas.addEventListener("pointerdown", handleOverviewPointer);
-  refs.overviewCanvas.addEventListener("pointermove", handleOverviewMove);
-  refs.overviewCanvas.addEventListener("pointerup", stopOverviewDrag);
-  refs.overviewCanvas.addEventListener("pointercancel", stopOverviewDrag);
-  refs.overviewCanvas.addEventListener("pointerleave", stopOverviewDrag);
 }
 
 function observeLayout() {
@@ -144,7 +136,6 @@ function observeLayout() {
 
   observer.observe(document.body);
   observer.observe(refs.canvasWrap);
-  observer.observe(refs.overviewCanvas.parentElement);
 }
 
 async function loadAlignmentSample() {
@@ -159,7 +150,7 @@ async function loadAlignmentSample() {
     applyAlignmentText(text, fileNameFromPath(DEFAULT_ALIGNMENT_SAMPLE_PATH), {
       methodLabel: "Loaded pre-aligned FASTA/MAFFT",
       panelHint:
-        "Consensus is pinned above the matrix. Rows are reordered by the UPGMA tree drawn at left.",
+        "Consensus is rebuilt from the aligned rows and pinned above the matrix. Rows are ordered by the UPGMA tree drawn at left.",
     });
   });
 }
@@ -190,7 +181,7 @@ async function handleAlignmentFileSelect(event) {
     applyAlignmentText(text, file.name, {
       methodLabel: "Loaded user alignment",
       panelHint:
-        "Consensus is pinned above the matrix. Rows are reordered by the UPGMA tree drawn at left.",
+        "Consensus is rebuilt from the aligned rows and pinned above the matrix. Rows are ordered by the UPGMA tree drawn at left.",
     });
   });
 }
@@ -318,12 +309,11 @@ async function buildAlignmentFromFastaText(text, sourceName) {
   const trimmedRows = trimSparseFlanks(alignedRows, 0.2);
 
   const elapsedSeconds = (performance.now() - startedAt) / 1000;
-  const centerRecord = trimmedRows.find((record) => record.isCenter);
 
   state.data = createAlignmentData(sourceName, trimmedRows, {
     methodLabel: ALIGNMENT_METHOD_LABEL,
     buildSeconds: elapsedSeconds,
-    panelHint: `Built from ${rawRecords.length} FASTA sequences in the browser, then ordered by the UPGMA tree at left. Seed: ${centerRecord?.name || "unknown"}.`,
+    panelHint: `Built from ${rawRecords.length} FASTA sequences in the browser. The top row shows the consensus rebuilt from the aligned sequences, and all source sequences remain in the multiple alignment below.`,
   });
 
   afterDataLoaded();
@@ -366,19 +356,13 @@ function parseAlignment(text, sourceName, options = {}) {
     throw new Error("At least one non-consensus sequence is required.");
   }
 
-  const consensusSequence =
-    consensusIndex >= 0
-      ? normalizedRecords[consensusIndex].sequence
-      : buildConsensus(rowRecords.map((record) => record.sequence));
-
   return createAlignmentData(sourceName, rowRecords, {
-    consensusSequence,
     methodLabel: options.methodLabel || "Loaded alignment",
     buildSeconds:
       typeof options.buildSeconds === "number" ? options.buildSeconds : null,
     panelHint:
       options.panelHint ||
-      "Consensus is pinned above the matrix. This dataset was loaded as an existing alignment.",
+      "Consensus is rebuilt from the aligned rows and pinned above the matrix.",
   });
 }
 
@@ -833,12 +817,11 @@ function createAlignmentData(sourceName, rows, options = {}) {
     originalIndex: row.originalIndex,
     isCenter: row.isCenter || false,
   }));
-  const consensusSequence = normalizeSequence(
-    (options.consensusSequence ||
-      buildConsensus(normalizedRows.map((row) => row.sequence))).padEnd(width, "-")
-  );
   const tree = buildUpgmaTree(normalizedRows);
   const orderedRows = tree.leafOrder.map((sequenceIndex) => normalizedRows[sequenceIndex]);
+  const consensusSequence = normalizeSequence(
+    buildConsensus(orderedRows.map((row) => row.sequence)).padEnd(width, "-")
+  );
 
   let gapCount = 0;
   for (const row of orderedRows) {
@@ -864,7 +847,7 @@ function createAlignmentData(sourceName, rows, options = {}) {
       typeof options.buildSeconds === "number" ? options.buildSeconds : null,
     panelHint:
       options.panelHint ||
-      "Consensus is pinned above the matrix, and rows are ordered by the UPGMA tree at left.",
+      "Consensus is rebuilt from the aligned rows, and rows are ordered by the UPGMA tree at left.",
   };
 }
 
@@ -1289,41 +1272,6 @@ function handlePointerLeave() {
   }
 }
 
-function handleOverviewPointer(event) {
-  if (!state.data || state.busy) {
-    return;
-  }
-
-  refs.overviewCanvas.setPointerCapture(event.pointerId);
-  state.overviewDrag = true;
-  jumpFromOverview(event);
-}
-
-function handleOverviewMove(event) {
-  if (state.overviewDrag && state.data) {
-    jumpFromOverview(event);
-  }
-}
-
-function stopOverviewDrag() {
-  state.overviewDrag = false;
-}
-
-function jumpFromOverview(event) {
-  const rect = refs.overviewCanvas.getBoundingClientRect();
-  const x = clamp(event.clientX - rect.left, 0, rect.width);
-  const y = clamp(event.clientY - rect.top, 0, rect.height);
-  const metrics = getViewportMetrics();
-  const centerCol = (x / rect.width) * state.data.columnCount;
-  const centerRow = (y / rect.height) * state.data.rows.length;
-
-  state.startCol = centerCol - metrics.visibleCols / 2;
-  state.startRow = centerRow - metrics.visibleRows / 2;
-  clampViewport();
-  state.hover = null;
-  renderAll();
-}
-
 function updateHover(event) {
   if (!state.data || !event) {
     state.hover = null;
@@ -1386,56 +1334,11 @@ function renderAll() {
 
   clampViewport();
   updateConsensusHeader();
-  drawOverview();
   drawRuler();
   drawTree();
   drawLabels();
   drawAlignment();
   updateStatusBar();
-}
-
-function drawOverview() {
-  const ctx = setupCanvas(refs.overviewCanvas);
-  const width = refs.overviewCanvas.clientWidth;
-  const height = refs.overviewCanvas.clientHeight;
-  ctx.clearRect(0, 0, width, height);
-
-  if (!width || !height) {
-    return;
-  }
-
-  ctx.fillStyle = "#fbf8f0";
-  ctx.fillRect(0, 0, width, height);
-
-  const rowStep = height / state.data.rows.length;
-  const columnStep = width / state.data.columnCount;
-
-  for (let rowIndex = 0; rowIndex < state.data.rows.length; rowIndex += 1) {
-    const sequence = state.data.rows[rowIndex].sequence;
-    const y = rowIndex * rowStep;
-
-    for (let columnIndex = 0; columnIndex < state.data.columnCount; columnIndex += 1) {
-      const base = normalizeBase(sequence[columnIndex]);
-      const consensusBase = state.data.consensus.sequence[columnIndex];
-      ctx.fillStyle = cellFillColor(base, consensusBase);
-      ctx.globalAlpha = 0.96;
-      ctx.fillRect(columnIndex * columnStep, y, columnStep + 1, rowStep + 1);
-    }
-  }
-
-  ctx.globalAlpha = 1;
-  ctx.strokeStyle = "rgba(29, 39, 51, 0.7)";
-  ctx.lineWidth = 1.25;
-
-  const metrics = getViewportMetrics();
-  const viewportX = state.startCol * columnStep;
-  const viewportY = state.startRow * rowStep;
-  const viewportWidth = metrics.visibleCols * columnStep;
-  const viewportHeight = metrics.visibleRows * rowStep;
-
-  ctx.fillStyle = "rgba(255, 255, 255, 0.18)";
-  ctx.fillRect(viewportX, viewportY, viewportWidth, viewportHeight);
-  ctx.strokeRect(viewportX, viewportY, viewportWidth, viewportHeight);
 }
 
 function drawRuler() {

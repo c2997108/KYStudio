@@ -15,8 +15,8 @@
           <h1>Multiple Alignment Builder</h1>
           <p class="subtitle">
             Build a multiple sequence alignment in the browser from FASTA, or
-            open an existing alignment. Wheel to zoom, drag to pan, click the
-            overview to jump.
+            open an existing alignment. Wheel to zoom and drag to pan across
+            the matrix.
           </p>
         </div>
 
@@ -98,10 +98,10 @@
           ></textarea>
         </section>
 
-        <section class="overview-panel">
+        <section class="viewer-panel">
           <div class="panel-heading">
             <div>
-              <h2>Overview</h2>
+              <h2>Alignment</h2>
               <p id="statusText">Preparing alignment canvas...</p>
             </div>
             <div class="legend">
@@ -113,10 +113,6 @@
               <span><i class="legend-chip chip-gap"></i>Gap diff</span>
             </div>
           </div>
-          <canvas id="overviewCanvas" aria-label="Alignment overview"></canvas>
-        </section>
-
-        <section class="viewer-panel">
           <div class="viewer-grid">
             <aside class="corner-panel">
               <div class="corner-copy">
@@ -124,8 +120,9 @@
                 <p id="topRowMeta">Columns 1-1</p>
                 <p id="consensusPreview" class="consensus-preview">-</p>
                 <p id="panelHint">
-                  The generated consensus sequence is shown in the pinned top
-                  row above the alignment.
+                  The pinned top row shows the consensus rebuilt from the
+                  aligned sequences, and the seed sequence remains in the
+                  multiple alignment rows.
                 </p>
               </div>
             </aside>

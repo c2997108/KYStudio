@@ -20,8 +20,8 @@ Open `http://localhost:4173`.
 - Reorders aligned sequences by an in-browser UPGMA tree and draws the dendrogram at left
 - Mouse wheel zoom centered on the cursor
 - Drag to pan across the alignment
-- Overview minimap with clickable viewport jump
-- Shows the generated consensus sequence in the pinned top row above the alignment
+- Rebuilds the consensus sequence from the aligned rows and shows it in the pinned top row
+- Keeps the seed sequence inside the multiple alignment rows
 - Base letters appear automatically once the zoom level is high enough
 - Downloads the current alignment as FASTA with a consensus row
 
@@ -31,6 +31,7 @@ Open `http://localhost:4173`.
 - The seed sequence is chosen by shared k-mer similarity with a median-length tie break
 - Sparse low-coverage columns at both ends are trimmed after alignment
 - The final alignment rows are reordered by a UPGMA tree built from pairwise distances on the aligned sequences
+- The pinned consensus row is recalculated from the final aligned sequences
 
 ## FASTA Editor Flow
 

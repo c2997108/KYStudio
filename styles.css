@@ -46,7 +46,6 @@ body {
 
 .toolbar,
 .input-panel,
-.overview-panel,
 .viewer-panel,
 .status-bar,
 .notice {
@@ -164,20 +163,21 @@ body {
 
 .workspace {
   display: grid;
-  grid-template-rows: 240px 180px minmax(0, 1fr) auto auto;
+  grid-template-rows: 240px minmax(0, 1fr) auto auto;
   gap: 16px;
   min-height: 0;
   flex: 1;
 }
 
 .input-panel,
-.overview-panel,
 .viewer-panel {
   padding: 16px;
   min-height: 0;
 }
 
 .viewer-panel {
+  display: flex;
+  flex-direction: column;
   overflow: auto;
 }
 
@@ -305,7 +305,6 @@ body {
   background: var(--gap);
 }
 
-#overviewCanvas,
 #treeCanvas,
 #rulerCanvas,
 #labelsCanvas,
@@ -315,7 +314,6 @@ body {
   height: 100%;
 }
 
-#overviewCanvas,
 .corner-panel,
 .canvas-wrap,
 #treeCanvas,
@@ -331,7 +329,7 @@ body {
   grid-template-columns: var(--tree-width) var(--label-width) minmax(0, 1fr);
   grid-template-rows: var(--ruler-height) minmax(0, 1fr);
   gap: 12px;
-  height: 100%;
+  flex: 1;
   min-height: 0;
 }
 
@@ -441,7 +439,7 @@ body {
 
 @media (max-width: 900px) {
   .workspace {
-    grid-template-rows: 260px 200px minmax(480px, 1fr) auto auto;
+    grid-template-rows: 260px minmax(480px, 1fr) auto auto;
   }
 
   .viewer-grid {
@@ -455,7 +453,7 @@ body {
   }
 
   .workspace {
-    grid-template-rows: 300px 180px minmax(520px, 1fr) auto auto;
+    grid-template-rows: 300px minmax(520px, 1fr) auto auto;
   }
 
   .viewer-grid {
