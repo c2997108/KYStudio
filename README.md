@@ -32,6 +32,7 @@ Open `http://localhost:4173`.
 - Sparse low-coverage columns at both ends are trimmed after alignment
 - The final alignment rows are reordered by a UPGMA tree built from pairwise distances on the aligned sequences
 - The pinned consensus row is recalculated from the final aligned sequences
+- If gaps outnumber every base in a column, the consensus keeps `-` at that position
 
 ## FASTA Editor Flow
 

@@ -1107,9 +1107,6 @@ function buildConsensus(sequences) {
 
     for (const sequence of sequences) {
       const base = normalizeBase(sequence[column] || "-");
-      if (base === "-") {
-        continue;
-      }
       counts.set(base, (counts.get(base) || 0) + 1);
     }
 
@@ -1118,13 +1115,27 @@ function buildConsensus(sequences) {
       continue;
     }
 
-    const [topBase] = [...counts.entries()].sort((left, right) => {
-      if (right[1] !== left[1]) {
-        return right[1] - left[1];
-      }
-      return left[0].localeCompare(right[0]);
-    })[0];
+    const gapCount = counts.get("-") || 0;
+    const bestNonGap = [...counts.entries()]
+      .filter(([base]) => base !== "-")
+      .sort((left, right) => {
+        if (right[1] !== left[1]) {
+          return right[1] - left[1];
+        }
+        return left[0].localeCompare(right[0]);
+      })[0];
 
+    if (!bestNonGap) {
+      consensus += "-";
+      continue;
+    }
+
+    if (gapCount > bestNonGap[1]) {
+      consensus += "-";
+      continue;
+    }
+
+    const [topBase] = bestNonGap;
     consensus += topBase;
   }
 
