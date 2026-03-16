@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>KYSeqStudio Alignment Viewer</title>
+    <title>KYSeqStudio Alignment Builder</title>
     <link rel="stylesheet" href="./styles.css" />
     <script src="./app.js" defer></script>
   </head>
@@ -12,10 +12,11 @@
       <header class="toolbar">
         <div class="brand">
           <p class="eyebrow">KYSeqStudio</p>
-          <h1>Multiple Alignment Viewer</h1>
+          <h1>Multiple Alignment Builder</h1>
           <p class="subtitle">
-            Wheel to zoom. Drag to pan. Click the overview to jump across the
-            alignment.
+            Build a multiple sequence alignment in the browser from FASTA, or
+            open an existing alignment. Wheel to zoom, drag to pan, click the
+            overview to jump.
           </p>
         </div>
 
@@ -24,19 +25,33 @@
             <input
               id="fileInput"
               type="file"
-              accept=".mafft,.fasta,.fa,.fas,.aln,text/plain"
+              accept=".mafft,.aln,.afa,.fasta,text/plain"
             />
             <span>Open Alignment</span>
           </label>
+          <label class="file-button">
+            <input
+              id="fastaInput"
+              type="file"
+              accept=".fasta,.fa,.fas,.txt,text/plain"
+            />
+            <span>Open FASTA</span>
+          </label>
+          <button id="buildExampleButton" type="button">Build Clupea Example</button>
+          <button id="downloadButton" type="button">Download Alignment</button>
           <button id="fitButton" type="button">Fit All</button>
           <button id="detailButton" type="button">1 Base View</button>
-          <button id="resetButton" type="button">Reload Sample</button>
+          <button id="resetButton" type="button">Reload MSA Sample</button>
         </div>
 
         <div class="stats-card">
           <div class="stat">
             <span class="stat-label">File</span>
             <strong id="fileName">Loading...</strong>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Method</span>
+            <strong id="methodName">Preparing...</strong>
           </div>
           <div class="stat-grid">
             <div class="stat">
@@ -50,6 +65,10 @@
             <div class="stat">
               <span class="stat-label">Gap Rate</span>
               <strong id="gapRate">0%</strong>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Build Time</span>
+              <strong id="buildTime">-</strong>
             </div>
           </div>
         </div>
@@ -79,7 +98,10 @@
             <aside class="corner-panel">
               <div class="corner-copy">
                 <h3>Reads</h3>
-                <p>Consensus is pinned above the matrix.</p>
+                <p id="panelHint">
+                  Consensus is pinned above the matrix. FASTA input is aligned
+                  with a browser-side progressive method.
+                </p>
               </div>
             </aside>
             <canvas id="rulerCanvas" aria-label="Consensus and ruler"></canvas>

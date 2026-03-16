@@ -1,6 +1,6 @@
-# KYSeqStudio Alignment Viewer
+# KYSeqStudio Alignment Builder
 
-Minimal web viewer for DNA multiple sequence alignments with Geneious-style zooming.
+Browser-based DNA multiple alignment builder and viewer with Geneious-style zooming.
 
 ## Run
 
@@ -13,11 +13,20 @@ Open `http://localhost:4173`.
 ## Features
 
 - Loads `s_01_01_cluster1_1028reads.fasta.mafft` automatically at startup
-- Accepts local `.mafft`, `.fasta`, `.fa`, `.fas`, and `.aln` files
+- Builds a multiple alignment in the browser from raw FASTA files
+- Includes `clupea_pallasii.fa` as a one-click FASTA example
+- Accepts local aligned FASTA/MAFFT files and raw `.fasta`, `.fa`, `.fas` files
 - Mouse wheel zoom centered on the cursor
 - Drag to pan across the alignment
 - Overview minimap with clickable viewport jump
 - Base letters appear automatically once the zoom level is high enough
+- Downloads the current alignment as FASTA with a consensus row
+
+## Build Method
+
+- FASTA input uses a center-sequence star alignment in the browser
+- The seed sequence is chosen by shared k-mer similarity with a median-length tie break
+- Sparse low-coverage columns at both ends are trimmed after alignment
 
 ## Notes
 

@@ -1,6 +1,7 @@
 "use strict";
 
-const DEFAULT_SAMPLE_PATH = "./s_01_01_cluster1_1028reads.fasta.mafft";
+const DEFAULT_ALIGNMENT_SAMPLE_PATH = "./s_01_01_cluster1_1028reads.fasta.mafft";
+const DEFAULT_FASTA_SAMPLE_PATH = "./clupea_pallasii.fa";
 
 const BASE_COLORS = {
   A: "#d97706",
@@ -24,6 +25,16 @@ const MATCH_FILL_COLOR = "#b8b8b8";
 const MATCH_GAP_FILL_COLOR = "#e0e0e0";
 const MATCH_TEXT_COLOR = "#2f2f2f";
 
+const ALIGNMENT_SCORES = {
+  match: 2,
+  mismatch: -1,
+  ambiguous: 0,
+  gap: -3,
+};
+
+const ALIGNMENT_METHOD_LABEL =
+  "Browser progressive center-star alignment";
+
 const state = {
   data: null,
   cellWidth: 2,
@@ -37,6 +48,7 @@ const state = {
   drag: null,
   overviewDrag: false,
   hover: null,
+  busy: false,
 };
 
 const refs = {};
@@ -50,19 +62,26 @@ async function init() {
   collectRefs();
   bindEvents();
   observeLayout();
-  await loadSample();
+  syncActionAvailability();
+  await loadAlignmentSample();
 }
 
 function collectRefs() {
   refs.fileInput = document.getElementById("fileInput");
+  refs.fastaInput = document.getElementById("fastaInput");
+  refs.buildExampleButton = document.getElementById("buildExampleButton");
+  refs.downloadButton = document.getElementById("downloadButton");
   refs.fitButton = document.getElementById("fitButton");
   refs.detailButton = document.getElementById("detailButton");
   refs.resetButton = document.getElementById("resetButton");
   refs.fileName = document.getElementById("fileName");
+  refs.methodName = document.getElementById("methodName");
   refs.readCount = document.getElementById("readCount");
   refs.columnCount = document.getElementById("columnCount");
   refs.gapRate = document.getElementById("gapRate");
+  refs.buildTime = document.getElementById("buildTime");
   refs.statusText = document.getElementById("statusText");
+  refs.panelHint = document.getElementById("panelHint");
   refs.overviewCanvas = document.getElementById("overviewCanvas");
   refs.rulerCanvas = document.getElementById("rulerCanvas");
   refs.labelsCanvas = document.getElementById("labelsCanvas");
@@ -72,14 +91,21 @@ function collectRefs() {
   refs.rangeText = document.getElementById("rangeText");
   refs.zoomText = document.getElementById("zoomText");
   refs.notice = document.getElementById("notice");
+  refs.alignmentFileButton = refs.fileInput.closest(".file-button");
+  refs.fastaFileButton = refs.fastaInput.closest(".file-button");
 }
 
 function bindEvents() {
-  refs.fileInput.addEventListener("change", handleFileSelect);
+  refs.fileInput.addEventListener("change", handleAlignmentFileSelect);
+  refs.fastaInput.addEventListener("change", handleFastaFileSelect);
+  refs.buildExampleButton.addEventListener("click", async () => {
+    await loadFastaExample();
+  });
+  refs.downloadButton.addEventListener("click", downloadCurrentAlignment);
   refs.fitButton.addEventListener("click", fitToScreen);
   refs.detailButton.addEventListener("click", zoomToBase);
   refs.resetButton.addEventListener("click", async () => {
-    await loadSample();
+    await loadAlignmentSample();
   });
 
   refs.alignmentCanvas.addEventListener("wheel", handleWheel, { passive: false });
@@ -106,85 +132,140 @@ function observeLayout() {
   observer.observe(refs.overviewCanvas.parentElement);
 }
 
-async function loadSample() {
-  hideNotice();
-  refs.statusText.textContent = "Loading sample alignment...";
+async function loadAlignmentSample() {
+  await runBusyTask(async () => {
+    setStatus("Loading bundled MSA sample...");
+    const response = await fetch(DEFAULT_ALIGNMENT_SAMPLE_PATH, { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(`Unable to load sample file: ${response.status}`);
+    }
 
-  const response = await fetch(DEFAULT_SAMPLE_PATH, { cache: "no-store" });
-  if (!response.ok) {
-    throw new Error(`Unable to load sample file: ${response.status}`);
-  }
-
-  const text = await response.text();
-  applyAlignmentText(text, fileNameFromPath(DEFAULT_SAMPLE_PATH));
+    const text = await response.text();
+    applyAlignmentText(text, fileNameFromPath(DEFAULT_ALIGNMENT_SAMPLE_PATH), {
+      methodLabel: "Loaded pre-aligned FASTA/MAFFT",
+      panelHint:
+        "Consensus is pinned above the matrix. This dataset was loaded as an existing alignment.",
+    });
+  });
 }
 
-async function handleFileSelect(event) {
+async function loadFastaExample() {
+  await runBusyTask(async () => {
+    setStatus("Loading clupea FASTA example...");
+    const response = await fetch(DEFAULT_FASTA_SAMPLE_PATH, { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(`Unable to load FASTA example: ${response.status}`);
+    }
+
+    const text = await response.text();
+    await buildAlignmentFromFastaText(
+      text,
+      fileNameFromPath(DEFAULT_FASTA_SAMPLE_PATH)
+    );
+  });
+}
+
+async function handleAlignmentFileSelect(event) {
   const [file] = event.target.files || [];
+  event.target.value = "";
   if (!file) {
     return;
   }
 
-  hideNotice();
-  const text = await file.text();
-  applyAlignmentText(text, file.name);
-  event.target.value = "";
+  await runBusyTask(async () => {
+    setStatus(`Opening aligned file: ${file.name}`);
+    const text = await file.text();
+    applyAlignmentText(text, file.name, {
+      methodLabel: "Loaded user alignment",
+      panelHint:
+        "Consensus is pinned above the matrix. This dataset was opened as an existing alignment.",
+    });
+  });
 }
 
-function applyAlignmentText(text, sourceName) {
+async function handleFastaFileSelect(event) {
+  const [file] = event.target.files || [];
+  event.target.value = "";
+  if (!file) {
+    return;
+  }
+
+  await runBusyTask(async () => {
+    const text = await file.text();
+    await buildAlignmentFromFastaText(text, file.name);
+  });
+}
+
+async function runBusyTask(task) {
+  hideNotice();
+  setBusy(true);
+
   try {
-    state.data = parseAlignment(text, sourceName);
-    state.startCol = 0;
-    state.startRow = 0;
-    updateSummary();
-    fitToScreen();
+    await task();
   } catch (error) {
     console.error(error);
     showNotice(error.message);
+  } finally {
+    setBusy(false);
   }
 }
 
-function parseAlignment(text, sourceName) {
-  const records = [];
-  const lines = text.split(/\r?\n/);
-  let current = null;
+function applyAlignmentText(text, sourceName, options = {}) {
+  state.data = parseAlignment(text, sourceName, options);
+  afterDataLoaded();
+}
 
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line) {
-      continue;
-    }
-
-    if (line.startsWith(">")) {
-      if (current) {
-        records.push(current);
-      }
-      current = {
-        name: line.slice(1).trim() || `sequence_${records.length + 1}`,
-        sequence: "",
-      };
-      continue;
-    }
-
-    if (!current) {
-      throw new Error("The alignment file does not look like FASTA/MAFFT text.");
-    }
-
-    current.sequence += line.replace(/\s+/g, "").toUpperCase();
+async function buildAlignmentFromFastaText(text, sourceName) {
+  const rawRecords = parseFastaRecords(text, { stripGaps: true });
+  if (rawRecords.length < 2) {
+    throw new Error("At least two FASTA sequences are required to build an alignment.");
   }
 
-  if (current) {
-    records.push(current);
-  }
+  const startedAt = performance.now();
+  setStatus(`Preparing ${rawRecords.length} FASTA sequences...`);
+  await yieldToBrowser();
 
-  if (!records.length) {
+  const alignedRows = await progressiveAlignRecords(rawRecords, {
+    onProgress(progress) {
+      setStatus(progress.message);
+    },
+  });
+  const trimmedRows = trimSparseFlanks(alignedRows, 0.2);
+
+  const elapsedSeconds = (performance.now() - startedAt) / 1000;
+  const centerRecord = trimmedRows.find((record) => record.isCenter);
+
+  state.data = createAlignmentData(sourceName, trimmedRows, {
+    methodLabel: ALIGNMENT_METHOD_LABEL,
+    buildSeconds: elapsedSeconds,
+    panelHint: `Built from ${rawRecords.length} FASTA sequences in the browser. Seed: ${centerRecord?.name || "unknown"}.`,
+  });
+
+  afterDataLoaded();
+  setStatus(
+    `Built alignment for ${rawRecords.length} sequences in ${formatSeconds(elapsedSeconds)}.`
+  );
+}
+
+function afterDataLoaded() {
+  state.startCol = 0;
+  state.startRow = 0;
+  updateSummary();
+  fitToScreen();
+  syncActionAvailability();
+}
+
+function parseAlignment(text, sourceName, options = {}) {
+  const rawRecords = parseFastaRecords(text, { stripGaps: false });
+  if (!rawRecords.length) {
     throw new Error("No sequences were found in the alignment file.");
   }
 
-  const width = Math.max(...records.map((record) => record.sequence.length));
-  const normalizedRecords = records.map((record) => ({
+  const width = Math.max(...rawRecords.map((record) => record.sequence.length));
+  const normalizedRecords = rawRecords.map((record) => ({
     name: record.name,
     sequence: normalizeSequence(record.sequence.padEnd(width, "-")),
+    originalIndex: record.originalIndex,
   }));
 
   const consensusIndex = normalizedRecords.findIndex((record) =>
@@ -200,17 +281,481 @@ function parseAlignment(text, sourceName) {
     throw new Error("At least one non-consensus sequence is required.");
   }
 
-  const consensus =
+  const consensusSequence =
     consensusIndex >= 0
-      ? normalizedRecords[consensusIndex]
-      : {
-          name: "consensus",
-          sequence: buildConsensus(rowRecords.map((record) => record.sequence)),
+      ? normalizedRecords[consensusIndex].sequence
+      : buildConsensus(rowRecords.map((record) => record.sequence));
+
+  return createAlignmentData(sourceName, rowRecords, {
+    consensusSequence,
+    methodLabel: options.methodLabel || "Loaded alignment",
+    buildSeconds:
+      typeof options.buildSeconds === "number" ? options.buildSeconds : null,
+    panelHint:
+      options.panelHint ||
+      "Consensus is pinned above the matrix. This dataset was loaded as an existing alignment.",
+  });
+}
+
+function parseFastaRecords(text, { stripGaps } = { stripGaps: false }) {
+  const records = [];
+  const lines = text.split(/\r?\n/);
+  let current = null;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      continue;
+    }
+
+    if (line.startsWith(">")) {
+      if (current) {
+        records.push(current);
+      }
+
+      current = {
+        name: line.slice(1).trim() || `sequence_${records.length + 1}`,
+        sequence: "",
+        originalIndex: records.length,
+      };
+      continue;
+    }
+
+    if (!current) {
+      throw new Error("The file does not look like FASTA text.");
+    }
+
+    current.sequence += line.replace(/\s+/g, "");
+  }
+
+  if (current) {
+    records.push(current);
+  }
+
+  const normalized = records
+    .map((record) => ({
+      name: record.name,
+      sequence: stripGaps
+        ? normalizeUngappedSequence(record.sequence)
+        : normalizeSequence(record.sequence),
+      originalIndex: record.originalIndex,
+    }))
+    .filter((record) => record.sequence.length > 0);
+
+  if (!normalized.length) {
+    throw new Error("No sequences were found in the FASTA file.");
+  }
+
+  return normalized;
+}
+
+async function progressiveAlignRecords(records, { onProgress } = {}) {
+  const { centerIndex, order } = chooseProgressiveOrder(records);
+  const seed = records[centerIndex];
+  const pairwiseAlignments = new Map();
+  const maxInsertionsBefore = new Array(seed.sequence.length + 1).fill(0);
+
+  if (onProgress) {
+    onProgress({
+      step: 0,
+      total: Math.max(0, order.length - 1),
+      message: `Selected seed "${seed.name}" and preparing center-star alignment...`,
+    });
+  }
+  await yieldToBrowser();
+
+  for (let step = 1; step < order.length; step += 1) {
+    const record = records[order[step]];
+    if (onProgress) {
+      onProgress({
+        step,
+        total: order.length - 1,
+        message: `Aligning ${step}/${order.length - 1}: ${record.name}`,
+      });
+    }
+
+    const pair = semiGlobalAlign(seed.sequence, record.sequence);
+    const decomposed = decomposeCenterAlignment(
+      pair.alignedA,
+      pair.alignedB,
+      seed.sequence.length
+    );
+    pairwiseAlignments.set(record.originalIndex, decomposed);
+
+    for (let index = 0; index < maxInsertionsBefore.length; index += 1) {
+      maxInsertionsBefore[index] = Math.max(
+        maxInsertionsBefore[index],
+        decomposed.insertionsBefore[index].length
+      );
+    }
+
+    if (step === order.length - 1 || step % 5 === 0) {
+      await yieldToBrowser();
+    }
+  }
+
+  const alignedCenterSequence = buildProjectedCenterSequence(
+    seed.sequence,
+    maxInsertionsBefore
+  );
+
+  return records
+    .map((record) => {
+      if (record.originalIndex === seed.originalIndex) {
+        return {
+          name: record.name,
+          sequence: alignedCenterSequence,
+          originalIndex: record.originalIndex,
+          isCenter: true,
         };
+      }
+
+      return {
+        name: record.name,
+        sequence: buildProjectedSequence(
+          pairwiseAlignments.get(record.originalIndex),
+          maxInsertionsBefore
+        ),
+        originalIndex: record.originalIndex,
+        isCenter: false,
+      };
+    })
+    .sort((left, right) => left.originalIndex - right.originalIndex);
+}
+
+function chooseProgressiveOrder(records) {
+  const k = records.length > 80 ? 5 : 4;
+  const signatures = records.map((record) => buildKmerSet(record.sequence, k));
+  const centerScores = new Array(records.length).fill(0);
+  const sortedLengths = records
+    .map((record) => record.sequence.length)
+    .sort((left, right) => left - right);
+  const medianLength = sortedLengths[Math.floor(sortedLengths.length / 2)];
+
+  for (let left = 0; left < signatures.length; left += 1) {
+    for (let right = left + 1; right < signatures.length; right += 1) {
+      const shared = countSharedKmers(signatures[left], signatures[right]);
+      centerScores[left] += shared;
+      centerScores[right] += shared;
+    }
+  }
+
+  let centerIndex = 0;
+  for (let index = 1; index < records.length; index += 1) {
+    const currentComposite =
+      centerScores[index] - Math.abs(records[index].sequence.length - medianLength) * 2;
+    const bestComposite =
+      centerScores[centerIndex] -
+      Math.abs(records[centerIndex].sequence.length - medianLength) * 2;
+    const betterScore = currentComposite > bestComposite;
+    const closerToMedian =
+      currentComposite === bestComposite &&
+      Math.abs(records[index].sequence.length - medianLength) <
+        Math.abs(records[centerIndex].sequence.length - medianLength);
+    if (betterScore || closerToMedian) {
+      centerIndex = index;
+    }
+  }
+
+  const order = records
+    .map((record, index) => ({
+      index,
+      score:
+        index === centerIndex
+          ? Number.POSITIVE_INFINITY
+          : countSharedKmers(signatures[centerIndex], signatures[index]),
+      length: record.sequence.length,
+      originalIndex: record.originalIndex,
+    }))
+    .sort((left, right) => {
+      if (left.index === centerIndex) {
+        return -1;
+      }
+      if (right.index === centerIndex) {
+        return 1;
+      }
+      if (right.score !== left.score) {
+        return right.score - left.score;
+      }
+      const leftDistance = Math.abs(left.length - records[centerIndex].sequence.length);
+      const rightDistance = Math.abs(right.length - records[centerIndex].sequence.length);
+      if (leftDistance !== rightDistance) {
+        return leftDistance - rightDistance;
+      }
+      if (right.length !== left.length) {
+        return right.length - left.length;
+      }
+      return left.originalIndex - right.originalIndex;
+    })
+    .map((entry) => entry.index);
+
+  return { centerIndex, order };
+}
+
+function buildKmerSet(sequence, size) {
+  const set = new Set();
+  if (sequence.length <= size) {
+    set.add(sequence);
+    return set;
+  }
+
+  for (let index = 0; index <= sequence.length - size; index += 1) {
+    set.add(sequence.slice(index, index + size));
+  }
+
+  return set;
+}
+
+function countSharedKmers(left, right) {
+  const smaller = left.size <= right.size ? left : right;
+  const larger = smaller === left ? right : left;
+  let shared = 0;
+
+  for (const kmer of smaller) {
+    if (larger.has(kmer)) {
+      shared += 1;
+    }
+  }
+
+  return shared;
+}
+
+function semiGlobalAlign(sequenceA, sequenceB) {
+  const lengthA = sequenceA.length;
+  const lengthB = sequenceB.length;
+  const rowWidth = lengthB + 1;
+  const scoreMatrix = new Int32Array((lengthA + 1) * (lengthB + 1));
+  const traceMatrix = new Uint8Array((lengthA + 1) * (lengthB + 1));
+
+  for (let row = 1; row <= lengthA; row += 1) {
+    traceMatrix[row * rowWidth] = 2;
+  }
+
+  for (let column = 1; column <= lengthB; column += 1) {
+    traceMatrix[column] = 3;
+  }
+
+  for (let row = 1; row <= lengthA; row += 1) {
+    for (let column = 1; column <= lengthB; column += 1) {
+      const index = row * rowWidth + column;
+      const diagonal =
+        scoreMatrix[(row - 1) * rowWidth + (column - 1)] +
+        baseMatchScore(sequenceA[row - 1], sequenceB[column - 1]);
+      const up = scoreMatrix[(row - 1) * rowWidth + column] + ALIGNMENT_SCORES.gap;
+      const left = scoreMatrix[row * rowWidth + (column - 1)] + ALIGNMENT_SCORES.gap;
+
+      let best = diagonal;
+      let direction = 1;
+
+      if (up > best) {
+        best = up;
+        direction = 2;
+      }
+
+      if (left > best) {
+        best = left;
+        direction = 3;
+      }
+
+      scoreMatrix[index] = best;
+      traceMatrix[index] = direction;
+    }
+  }
+
+  let bestScore = Number.NEGATIVE_INFINITY;
+  let endRow = lengthA;
+  let endColumn = lengthB;
+
+  for (let column = 0; column <= lengthB; column += 1) {
+    const score = scoreMatrix[lengthA * rowWidth + column];
+    if (score > bestScore) {
+      bestScore = score;
+      endRow = lengthA;
+      endColumn = column;
+    }
+  }
+
+  for (let row = 0; row <= lengthA; row += 1) {
+    const score = scoreMatrix[row * rowWidth + lengthB];
+    if (score > bestScore) {
+      bestScore = score;
+      endRow = row;
+      endColumn = lengthB;
+    }
+  }
+
+  const alignedA = [];
+  const alignedB = [];
+
+  for (let row = lengthA; row > endRow; row -= 1) {
+    alignedA.push(sequenceA[row - 1]);
+    alignedB.push("-");
+  }
+
+  for (let column = lengthB; column > endColumn; column -= 1) {
+    alignedA.push("-");
+    alignedB.push(sequenceB[column - 1]);
+  }
+
+  let row = endRow;
+  let column = endColumn;
+
+  while (row > 0 && column > 0) {
+    const direction = traceMatrix[row * rowWidth + column];
+    if (direction === 1) {
+      alignedA.push(sequenceA[row - 1]);
+      alignedB.push(sequenceB[column - 1]);
+      row -= 1;
+      column -= 1;
+      continue;
+    }
+
+    if (direction === 2) {
+      alignedA.push(sequenceA[row - 1]);
+      alignedB.push("-");
+      row -= 1;
+      continue;
+    }
+
+    alignedA.push("-");
+    alignedB.push(sequenceB[column - 1]);
+    column -= 1;
+  }
+
+  while (row > 0) {
+    alignedA.push(sequenceA[row - 1]);
+    alignedB.push("-");
+    row -= 1;
+  }
+
+  while (column > 0) {
+    alignedA.push("-");
+    alignedB.push(sequenceB[column - 1]);
+    column -= 1;
+  }
+
+  alignedA.reverse();
+  alignedB.reverse();
+
+  return {
+    alignedA: alignedA.join(""),
+    alignedB: alignedB.join(""),
+    score: bestScore,
+  };
+}
+
+function baseMatchScore(leftBase, rightBase) {
+  if (leftBase === rightBase) {
+    return ALIGNMENT_SCORES.match;
+  }
+
+  if (leftBase === "N" || rightBase === "N") {
+    return ALIGNMENT_SCORES.ambiguous;
+  }
+
+  return ALIGNMENT_SCORES.mismatch;
+}
+
+function decomposeCenterAlignment(alignedCenter, alignedSequence, centerLength) {
+  const insertionsBefore = Array.from({ length: centerLength + 1 }, () => "");
+  const alignedBases = new Array(centerLength).fill("-");
+  let centerIndex = 0;
+
+  for (let column = 0; column < alignedCenter.length; column += 1) {
+    if (alignedCenter[column] === "-") {
+      insertionsBefore[centerIndex] += alignedSequence[column];
+      continue;
+    }
+
+    alignedBases[centerIndex] = alignedSequence[column];
+    centerIndex += 1;
+  }
+
+  return { insertionsBefore, alignedBases };
+}
+
+function buildProjectedCenterSequence(centerSequence, maxInsertionsBefore) {
+  let result = "";
+
+  for (let index = 0; index <= centerSequence.length; index += 1) {
+    result += "-".repeat(maxInsertionsBefore[index]);
+    if (index < centerSequence.length) {
+      result += centerSequence[index];
+    }
+  }
+
+  return result;
+}
+
+function buildProjectedSequence(pairAlignment, maxInsertionsBefore) {
+  let result = "";
+
+  for (let index = 0; index < pairAlignment.insertionsBefore.length; index += 1) {
+    const insertion = pairAlignment.insertionsBefore[index];
+    result += insertion;
+    result += "-".repeat(maxInsertionsBefore[index] - insertion.length);
+    if (index < pairAlignment.alignedBases.length) {
+      result += pairAlignment.alignedBases[index];
+    }
+  }
+
+  return result;
+}
+
+function trimSparseFlanks(rows, minCoverageFraction) {
+  if (!rows.length || !rows[0].sequence.length) {
+    return rows;
+  }
+
+  const width = rows[0].sequence.length;
+  const minCoverage = Math.max(1, Math.ceil(rows.length * minCoverageFraction));
+  let left = 0;
+  let right = width - 1;
+
+  while (left < width && nonGapCountAt(rows, left) < minCoverage) {
+    left += 1;
+  }
+
+  while (right >= left && nonGapCountAt(rows, right) < minCoverage) {
+    right -= 1;
+  }
+
+  if (left === 0 && right === width - 1) {
+    return rows;
+  }
+
+  return rows.map((row) => ({
+    ...row,
+    sequence: row.sequence.slice(left, right + 1),
+  }));
+}
+
+function nonGapCountAt(rows, column) {
+  let count = 0;
+  for (const row of rows) {
+    if (row.sequence[column] && row.sequence[column] !== "-") {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function createAlignmentData(sourceName, rows, options = {}) {
+  const width = Math.max(...rows.map((row) => row.sequence.length));
+  const normalizedRows = rows.map((row) => ({
+    name: row.name,
+    sequence: normalizeSequence(row.sequence.padEnd(width, "-")),
+    originalIndex: row.originalIndex,
+    isCenter: row.isCenter || false,
+  }));
+  const consensusSequence = normalizeSequence(
+    (options.consensusSequence ||
+      buildConsensus(normalizedRows.map((row) => row.sequence))).padEnd(width, "-")
+  );
 
   let gapCount = 0;
-  for (const record of rowRecords) {
-    for (const base of record.sequence) {
+  for (const row of normalizedRows) {
+    for (const base of row.sequence) {
       if (base === "-") {
         gapCount += 1;
       }
@@ -219,15 +764,36 @@ function parseAlignment(text, sourceName) {
 
   return {
     sourceName,
-    consensus,
-    rows: rowRecords,
+    consensus: {
+      name: "consensus",
+      sequence: consensusSequence,
+    },
+    rows: normalizedRows,
     columnCount: width,
-    gapRate: gapCount / (rowRecords.length * width),
+    gapRate: gapCount / (normalizedRows.length * width),
+    methodLabel: options.methodLabel || "Loaded alignment",
+    buildSeconds:
+      typeof options.buildSeconds === "number" ? options.buildSeconds : null,
+    panelHint:
+      options.panelHint ||
+      "Consensus is pinned above the matrix.",
   };
 }
 
 function normalizeSequence(sequence) {
-  return sequence.replace(/\./g, "-").replace(/[^A-Z-]/g, "N").replace(/U/g, "T");
+  return sequence
+    .replace(/\./g, "-")
+    .replace(/[^A-Z-]/gi, "N")
+    .replace(/U/gi, "T")
+    .toUpperCase();
+}
+
+function normalizeUngappedSequence(sequence) {
+  return sequence
+    .replace(/[\.\-]/g, "")
+    .replace(/[^A-Z]/gi, "N")
+    .replace(/U/gi, "T")
+    .toUpperCase();
 }
 
 function buildConsensus(sequences) {
@@ -269,10 +835,17 @@ function updateSummary() {
   }
 
   refs.fileName.textContent = state.data.sourceName;
+  refs.methodName.textContent = state.data.methodLabel;
   refs.readCount.textContent = state.data.rows.length.toLocaleString();
   refs.columnCount.textContent = state.data.columnCount.toLocaleString();
   refs.gapRate.textContent = `${(state.data.gapRate * 100).toFixed(1)}%`;
-  refs.statusText.textContent = `${state.data.rows.length} reads, ${state.data.columnCount} aligned columns`;
+  refs.buildTime.textContent =
+    state.data.buildSeconds == null ? "-" : formatSeconds(state.data.buildSeconds);
+  refs.panelHint.textContent = state.data.panelHint;
+
+  if (!state.busy) {
+    refs.statusText.textContent = `${state.data.rows.length} reads, ${state.data.columnCount} aligned columns`;
+  }
 }
 
 function fitToScreen() {
@@ -316,7 +889,7 @@ function zoomToBase() {
 }
 
 function handleWheel(event) {
-  if (!state.data) {
+  if (!state.data || state.busy) {
     return;
   }
 
@@ -346,7 +919,7 @@ function handleWheel(event) {
 }
 
 function startDrag(event) {
-  if (!state.data) {
+  if (!state.data || state.busy) {
     return;
   }
 
@@ -397,7 +970,7 @@ function handlePointerLeave() {
 }
 
 function handleOverviewPointer(event) {
-  if (!state.data) {
+  if (!state.data || state.busy) {
     return;
   }
 
@@ -786,6 +1359,11 @@ function updateStatusBar() {
   refs.rangeText.textContent = `Columns ${columnStart}-${columnEnd} | Rows ${rowStart}-${rowEnd}`;
   refs.zoomText.textContent = `Zoom ${state.cellWidth.toFixed(2)} px/base`;
 
+  if (state.busy) {
+    refs.hoverText.textContent = "Alignment build in progress...";
+    return;
+  }
+
   if (!state.hover) {
     refs.hoverText.textContent = "Hover a cell to inspect a base.";
     return;
@@ -885,6 +1463,32 @@ function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
+function setBusy(isBusy) {
+  state.busy = isBusy;
+  syncActionAvailability();
+  updateStatusBar();
+}
+
+function syncActionAvailability() {
+  const hasData = Boolean(state.data);
+  const disabled = state.busy;
+
+  refs.fileInput.disabled = disabled;
+  refs.fastaInput.disabled = disabled;
+  refs.buildExampleButton.disabled = disabled;
+  refs.resetButton.disabled = disabled;
+  refs.fitButton.disabled = !hasData || disabled;
+  refs.detailButton.disabled = !hasData || disabled;
+  refs.downloadButton.disabled = !hasData || disabled;
+
+  refs.alignmentFileButton.classList.toggle("is-disabled", disabled);
+  refs.fastaFileButton.classList.toggle("is-disabled", disabled);
+}
+
+function setStatus(message) {
+  refs.statusText.textContent = message;
+}
+
 function showNotice(message) {
   refs.notice.hidden = false;
   refs.notice.textContent = message;
@@ -900,6 +1504,59 @@ function fileNameFromPath(path) {
   return parts[parts.length - 1] || path;
 }
 
+function formatSeconds(seconds) {
+  return `${seconds.toFixed(seconds >= 10 ? 1 : 2)} s`;
+}
+
+function yieldToBrowser() {
+  return new Promise((resolve) => {
+    requestAnimationFrame(() => resolve());
+  });
+}
+
+function serializeAlignment(data) {
+  const lines = [];
+  lines.push(`>${data.consensus.name}`);
+  lines.push(...wrapSequence(data.consensus.sequence, 80));
+
+  for (const row of data.rows) {
+    lines.push(`>${row.name}`);
+    lines.push(...wrapSequence(row.sequence, 80));
+  }
+
+  return `${lines.join("\n")}\n`;
+}
+
+function wrapSequence(sequence, width) {
+  const chunks = [];
+  for (let index = 0; index < sequence.length; index += width) {
+    chunks.push(sequence.slice(index, index + width));
+  }
+  return chunks;
+}
+
+function downloadCurrentAlignment() {
+  if (!state.data) {
+    return;
+  }
+
+  const alignmentText = serializeAlignment(state.data);
+  const blob = new Blob([alignmentText], { type: "text/plain;charset=utf-8" });
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = createDownloadName(state.data.sourceName);
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
+function createDownloadName(sourceName) {
+  const cleaned = sourceName.replace(/\.[^.]+$/, "");
+  return `${cleaned}.aligned.fasta`;
+}
+
 window.__alignmentViewerTest = {
   getData() {
     if (!state.data) {
@@ -907,6 +1564,8 @@ window.__alignmentViewerTest = {
     }
 
     return {
+      sourceName: state.data.sourceName,
+      methodLabel: state.data.methodLabel,
       consensus: state.data.consensus.sequence,
       rows: state.data.rows.map((row) => ({
         name: row.name,
@@ -920,13 +1579,20 @@ window.__alignmentViewerTest = {
     }
 
     return {
+      busy: state.busy,
       cellWidth: state.cellWidth,
       rowHeight: state.rowHeight,
       startCol: state.startCol,
       startRow: state.startRow,
       columnCount: state.data.columnCount,
       rowCount: state.data.rows.length,
+      sourceName: state.data.sourceName,
+      methodLabel: state.data.methodLabel,
     };
+  },
+  async buildExample() {
+    await loadFastaExample();
+    return this.getState();
   },
   setView(view = {}) {
     if (!state.data) {
