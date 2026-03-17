@@ -128,6 +128,7 @@ function collectRefs() {
   refs.topRowMeta = document.getElementById("topRowMeta");
   refs.consensusPreview = document.getElementById("consensusPreview");
   refs.panelHint = document.getElementById("panelHint");
+  refs.copyConsensusButton = document.getElementById("copyConsensusButton");
   refs.rulerCanvas = document.getElementById("rulerCanvas");
   refs.treeCanvas = document.getElementById("treeCanvas");
   refs.labelsCanvas = document.getElementById("labelsCanvas");
@@ -154,6 +155,9 @@ function bindEvents() {
   refs.clearTextButton.addEventListener("click", clearFastaEditor);
   refs.fastaEditor.addEventListener("input", handleFastaEditorInput);
   refs.downloadButton.addEventListener("click", downloadCurrentAlignment);
+  refs.copyConsensusButton.addEventListener("click", async () => {
+    await copyFullConsensusSequence();
+  });
   refs.fitButton.addEventListener("click", fitToScreen);
   refs.detailButton.addEventListener("click", zoomToBase);
   refs.resetButton.addEventListener("click", async () => {
@@ -271,6 +275,17 @@ function clearFastaEditor() {
   updateFastaEditorMeta();
   syncActionAvailability();
   setStatus("FASTA editor cleared.");
+}
+
+async function copyFullConsensusSequence() {
+  if (!state.data?.consensus?.sequence) {
+    return false;
+  }
+
+  return copyTextToClipboard(state.data.consensus.sequence, {
+    label: `full consensus (${state.data.consensus.sequence.length} bp)`,
+    status: "Copied full consensus sequence.",
+  });
 }
 
 function toggleCopyMode() {
@@ -2288,6 +2303,7 @@ function syncActionAvailability() {
   refs.fastaInput.disabled = disabled;
   refs.buildExampleButton.disabled = disabled;
   refs.copyModeButton.disabled = !hasData || disabled;
+  refs.copyConsensusButton.disabled = !hasData || disabled;
   refs.alignTextButton.disabled = disabled || !hasEditorText;
   refs.clearTextButton.disabled = disabled || !hasEditorText;
   refs.fastaEditor.disabled = disabled;
