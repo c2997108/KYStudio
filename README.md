@@ -10,6 +10,15 @@ npm start
 
 Open `http://localhost:4173`.
 
+To generate a single self-contained HTML viewer for every alignment in
+`output-consensus-alignments`:
+
+```bash
+npm run build:output-consensus-viewer
+```
+
+This writes `output-consensus-alignments-viewer.html`.
+
 ## Features
 
 - Loads `s_01_01_cluster1_1028reads.fasta.mafft` automatically at startup
@@ -26,6 +35,7 @@ Open `http://localhost:4173`.
 - Includes a copy mode that lets you drag across a row or the consensus track to copy bases
 - Base letters appear automatically once the zoom level is high enough
 - Downloads the current alignment as FASTA with a consensus row
+- Can generate a single bundled HTML with a left-side file list for all alignments in `output-consensus-alignments`
 
 ## Build Method
 

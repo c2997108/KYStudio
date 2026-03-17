@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "build:output-consensus-viewer": "node scripts/generate-output-consensus-viewer.mjs"
   },
   "devDependencies": {
     "playwright": "^1.58.2"

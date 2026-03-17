@@ -37,6 +37,9 @@ const ALIGNMENT_SCORES = {
 
 const ALIGNMENT_METHOD_LABEL =
   "Browser progressive center-star alignment";
+const EMBEDDED_ALIGNMENT_METHOD_LABEL = "Loaded embedded alignment";
+const DEFAULT_CONSENSUS_HINT = "The top row shows the consensus.";
+const bootstrapConfig = window.KYSEQSTUDIO_BOOTSTRAP || null;
 
 const state = {
   data: null,
@@ -73,6 +76,31 @@ async function init() {
   observeLayout();
   updateCopyModeUI();
   syncActionAvailability();
+  await loadInitialAlignment();
+}
+
+async function loadInitialAlignment() {
+  if (bootstrapConfig?.defaultAlignmentText) {
+    applyAlignmentText(
+      bootstrapConfig.defaultAlignmentText,
+      bootstrapConfig.defaultAlignmentName || "embedded-alignment.fasta",
+      {
+        methodLabel:
+          bootstrapConfig.defaultMethodLabel || EMBEDDED_ALIGNMENT_METHOD_LABEL,
+        panelHint: bootstrapConfig.defaultPanelHint || DEFAULT_CONSENSUS_HINT,
+        buildSeconds:
+          typeof bootstrapConfig.defaultBuildSeconds === "number"
+            ? bootstrapConfig.defaultBuildSeconds
+            : null,
+      }
+    );
+    setStatus(
+      bootstrapConfig.defaultStatus ||
+        `${state.data.rows.length} reads, ${state.data.columnCount} aligned columns`
+    );
+    return;
+  }
+
   await loadAlignmentSample();
 }
 
@@ -356,7 +384,7 @@ async function buildAlignmentFromFastaText(text, sourceName) {
   state.data = createAlignmentData(sourceName, trimmedRows, {
     methodLabel: ALIGNMENT_METHOD_LABEL,
     buildSeconds: elapsedSeconds,
-    panelHint: `Built from ${rawRecords.length} FASTA sequences in the browser. The top row shows the consensus.`,
+    panelHint: `Built from ${rawRecords.length} FASTA sequences in the browser. ${DEFAULT_CONSENSUS_HINT}`,
   });
 
   afterDataLoaded();
@@ -406,8 +434,7 @@ function parseAlignment(text, sourceName, options = {}) {
     buildSeconds:
       typeof options.buildSeconds === "number" ? options.buildSeconds : null,
     panelHint:
-      options.panelHint ||
-      "Consensus is rebuilt from the aligned rows and pinned above the matrix.",
+      options.panelHint || DEFAULT_CONSENSUS_HINT,
   });
 }
 
@@ -2384,6 +2411,27 @@ function createDownloadName(sourceName) {
   const cleaned = sourceName.replace(/\.[^.]+$/, "");
   return `${cleaned}.aligned.fasta`;
 }
+
+window.__alignmentViewerApp = {
+  loadAlignmentText(text, sourceName, options = {}) {
+    hideNotice();
+    applyAlignmentText(text, sourceName, {
+      methodLabel: options.methodLabel || EMBEDDED_ALIGNMENT_METHOD_LABEL,
+      panelHint: options.panelHint || DEFAULT_CONSENSUS_HINT,
+      buildSeconds:
+        typeof options.buildSeconds === "number" ? options.buildSeconds : null,
+    });
+    setStatus(
+      options.status ||
+        `${state.data.rows.length} reads, ${state.data.columnCount} aligned columns`
+    );
+    return {
+      sourceName: state.data.sourceName,
+      rowCount: state.data.rows.length,
+      columnCount: state.data.columnCount,
+    };
+  },
+};
 
 window.__alignmentViewerTest = {
   getData() {
