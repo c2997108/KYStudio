@@ -64,10 +64,11 @@ ${stylesCss}
 
 .bundle-page {
   min-height: 100vh;
+  overflow: hidden;
 }
 
 .bundle-shell {
-  min-height: 100vh;
+  height: 100vh;
   display: grid;
   grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
   gap: 18px;
@@ -85,6 +86,8 @@ ${stylesCss}
   flex-direction: column;
   gap: 14px;
   min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
 }
 
 .bundle-sidebar h2 {
@@ -187,6 +190,7 @@ ${stylesCss}
 .bundle-main {
   min-width: 0;
   min-height: 0;
+  overflow: auto;
 }
 
 .bundle-main .app-shell {
@@ -195,12 +199,22 @@ ${stylesCss}
 }
 
 @media (max-width: 1200px) {
+  .bundle-page {
+    overflow: auto;
+  }
+
   .bundle-shell {
     grid-template-columns: 1fr;
+    height: auto;
+    min-height: 100vh;
   }
 
   .bundle-sidebar {
     max-height: 320px;
+  }
+
+  .bundle-main {
+    overflow: visible;
   }
 }
     </style>
@@ -378,10 +392,57 @@ function buildBundleScript() {
   }
 
   function summarizeFile(text) {
-    const matches = text.match(/^>/gm);
-    const reads = matches ? matches.length : 0;
-    const bases = text.replace(/^>.*$/gm, "").replace(/\s+/g, "").length;
-    return reads + " sequences | " + bases.toLocaleString() + " chars";
+    const lengths = extractSequenceLengths(text);
+    const reads = lengths.length;
+    const averageLength = reads
+      ? lengths.reduce((total, value) => total + value, 0) / reads
+      : 0;
+    return (
+      reads +
+      " sequences | avg " +
+      formatAverageLength(averageLength) +
+      " bp"
+    );
+  }
+
+  function extractSequenceLengths(text) {
+    const lengths = [];
+    const lines = text.split(/\r?\n/);
+    let currentLength = null;
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) {
+        continue;
+      }
+
+      if (line.startsWith(">")) {
+        if (currentLength != null) {
+          lengths.push(currentLength);
+        }
+        currentLength = 0;
+        continue;
+      }
+
+      if (currentLength == null) {
+        continue;
+      }
+
+      currentLength += line.replace(/[\s-]+/g, "").length;
+    }
+
+    if (currentLength != null) {
+      lengths.push(currentLength);
+    }
+
+    return lengths;
+  }
+
+  function formatAverageLength(value) {
+    if (Math.abs(value - Math.round(value)) < 0.05) {
+      return Math.round(value).toLocaleString();
+    }
+    return value.toFixed(1);
   }
 
   renderList();
