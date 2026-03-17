@@ -390,7 +390,7 @@ body {
 #treeCanvas,
 #labelsCanvas,
 #rulerCanvas {
-  border-radius: 18px;
+  border-radius: 0;
   overflow: hidden;
   background: rgba(255, 255, 255, 0.62);
 }
