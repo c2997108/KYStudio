@@ -26,6 +26,11 @@ const MATCH_GAP_FILL_COLOR = "#e0e0e0";
 const MATCH_TEXT_COLOR = "#2f2f2f";
 const SELECTION_FILL_COLOR = "rgba(155, 92, 20, 0.22)";
 const SELECTION_STROKE_COLOR = "rgba(155, 92, 20, 0.88)";
+const SEARCH_MATCH_FILL_COLOR = "rgba(245, 158, 11, 0.38)";
+const SEARCH_MATCH_STROKE_COLOR = "rgba(146, 64, 14, 0.82)";
+const SEARCH_ACTIVE_FILL_COLOR = "rgba(251, 191, 36, 0.52)";
+const SEARCH_ACTIVE_STROKE_COLOR = "rgba(120, 53, 15, 0.95)";
+const SEARCH_COLUMN_FILL_COLOR = "rgba(245, 158, 11, 0.14)";
 const RULER_CONSENSUS_TOP = 34;
 
 const ALIGNMENT_SCORES = {
@@ -59,6 +64,7 @@ const state = {
   fastaDraftName: "",
   fastaDraftDirty: false,
   copyMode: false,
+  search: createEmptySearchState(),
   lastCopiedText: "",
   lastCopiedLabel: "",
 };
@@ -109,6 +115,10 @@ function collectRefs() {
   refs.fastaInput = document.getElementById("fastaInput");
   refs.buildExampleButton = document.getElementById("buildExampleButton");
   refs.copyModeButton = document.getElementById("copyModeButton");
+  refs.sequenceSearchInput = document.getElementById("sequenceSearchInput");
+  refs.sequenceSearchButton = document.getElementById("sequenceSearchButton");
+  refs.sequenceSearchClearButton = document.getElementById("sequenceSearchClearButton");
+  refs.sequenceSearchStatus = document.getElementById("sequenceSearchStatus");
   refs.alignTextButton = document.getElementById("alignTextButton");
   refs.clearTextButton = document.getElementById("clearTextButton");
   refs.downloadButton = document.getElementById("downloadButton");
@@ -149,6 +159,14 @@ function bindEvents() {
     await loadFastaExample();
   });
   refs.copyModeButton.addEventListener("click", toggleCopyMode);
+  refs.sequenceSearchButton.addEventListener("click", () => {
+    runSequenceSearch({ advanceIfSame: true });
+  });
+  refs.sequenceSearchClearButton.addEventListener("click", () => {
+    clearSequenceSearch();
+  });
+  refs.sequenceSearchInput.addEventListener("input", handleSequenceSearchInput);
+  refs.sequenceSearchInput.addEventListener("keydown", handleSequenceSearchKeydown);
   refs.alignTextButton.addEventListener("click", async () => {
     await alignFastaEditorText();
   });
@@ -314,6 +332,279 @@ function updateCopyModeUI() {
   refs.rulerCanvas.classList.toggle("copy-mode", state.copyMode);
 }
 
+function createEmptySearchState() {
+  return {
+    query: "",
+    normalizedQuery: "",
+    matches: [],
+    activeIndex: -1,
+    matchedRows: new Set(),
+  };
+}
+
+function createSearchState(query, normalizedQuery, matches) {
+  return {
+    query,
+    normalizedQuery,
+    matches,
+    activeIndex: matches.length ? 0 : -1,
+    matchedRows: new Set(
+      matches
+        .filter((match) => match.type === "row")
+        .map((match) => match.row)
+    ),
+  };
+}
+
+function handleSequenceSearchInput() {
+  const query = refs.sequenceSearchInput.value.trim();
+  if (!query) {
+    resetSequenceSearch({ preserveInput: true });
+    renderAll();
+    syncActionAvailability();
+    return;
+  }
+
+  state.search = {
+    ...createEmptySearchState(),
+    query,
+  };
+  updateSequenceSearchUI();
+  renderAll();
+  syncActionAvailability();
+}
+
+function handleSequenceSearchKeydown(event) {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    runSequenceSearch({ advanceIfSame: true });
+    return;
+  }
+
+  if (event.key === "Escape") {
+    event.preventDefault();
+    clearSequenceSearch();
+  }
+}
+
+function runSequenceSearch({ advanceIfSame = false } = {}) {
+  if (!state.data) {
+    return;
+  }
+
+  hideNotice();
+  const rawQuery = refs.sequenceSearchInput.value.trim();
+  const normalizedQuery = normalizeSearchQuery(rawQuery);
+
+  if (!normalizedQuery) {
+    resetSequenceSearch({ preserveInput: true });
+    renderAll();
+    syncActionAvailability();
+    setStatus("Enter A/C/G/T/N bases to search.");
+    return;
+  }
+
+  if (
+    advanceIfSame &&
+    state.search.normalizedQuery === normalizedQuery &&
+    state.search.matches.length
+  ) {
+    setActiveSearchMatch(state.search.activeIndex + 1);
+    return;
+  }
+
+  const matches = findSequenceMatches(normalizedQuery);
+  state.search = createSearchState(rawQuery, normalizedQuery, matches);
+  updateSequenceSearchUI();
+  syncActionAvailability();
+
+  if (!matches.length) {
+    renderAll();
+    setStatus(`No matches found for ${normalizedQuery}.`);
+    return;
+  }
+
+  setActiveSearchMatch(0);
+}
+
+function clearSequenceSearch({ silent = false } = {}) {
+  resetSequenceSearch();
+  renderAll();
+  syncActionAvailability();
+  if (!silent) {
+    setStatus("Sequence search cleared.");
+    refs.sequenceSearchInput.focus();
+  }
+}
+
+function resetSequenceSearch({ preserveInput = false } = {}) {
+  state.search = createEmptySearchState();
+  if (!preserveInput) {
+    refs.sequenceSearchInput.value = "";
+  }
+  updateSequenceSearchUI();
+}
+
+function updateSequenceSearchUI() {
+  if (!refs.sequenceSearchStatus) {
+    return;
+  }
+
+  const { matches, activeIndex, normalizedQuery } = state.search;
+  if (matches.length && activeIndex >= 0) {
+    refs.sequenceSearchStatus.textContent = `${activeIndex + 1} / ${matches.length}`;
+    return;
+  }
+
+  if (normalizedQuery) {
+    refs.sequenceSearchStatus.textContent = "0 matches";
+    return;
+  }
+
+  refs.sequenceSearchStatus.textContent = refs.sequenceSearchInput.value.trim()
+    ? "Ready"
+    : "No search";
+}
+
+function findSequenceMatches(query) {
+  const matches = [];
+
+  for (const range of findMatchesInAlignedSequence(
+    state.data.consensus.sequence,
+    query
+  )) {
+    matches.push({
+      type: "consensus",
+      row: null,
+      name: "Consensus",
+      startCol: range.startCol,
+      endCol: range.endCol,
+    });
+  }
+
+  for (let row = 0; row < state.data.rows.length; row += 1) {
+    const record = state.data.rows[row];
+    for (const range of findMatchesInAlignedSequence(record.sequence, query)) {
+      matches.push({
+        type: "row",
+        row,
+        name: record.name,
+        startCol: range.startCol,
+        endCol: range.endCol,
+      });
+    }
+  }
+
+  return matches.map((match, index) => ({ ...match, index }));
+}
+
+function findMatchesInAlignedSequence(sequence, query) {
+  const indexed = buildUngappedSequenceIndex(sequence);
+  const ranges = [];
+  let hit = indexed.sequence.indexOf(query);
+
+  while (hit !== -1) {
+    ranges.push({
+      startCol: indexed.columns[hit],
+      endCol: indexed.columns[hit + query.length - 1],
+    });
+    hit = indexed.sequence.indexOf(query, hit + 1);
+  }
+
+  return ranges;
+}
+
+function buildUngappedSequenceIndex(sequence) {
+  const bases = [];
+  const columns = [];
+
+  for (let column = 0; column < sequence.length; column += 1) {
+    const base = normalizeBase(sequence[column]);
+    if (base === "-") {
+      continue;
+    }
+    bases.push(base);
+    columns.push(column);
+  }
+
+  return {
+    sequence: bases.join(""),
+    columns,
+  };
+}
+
+function normalizeSearchQuery(value) {
+  return String(value)
+    .split(/\r?\n/)
+    .filter((line) => !line.trim().startsWith(">"))
+    .join("")
+    .toUpperCase()
+    .replace(/U/g, "T")
+    .replace(/[^ACGTN]/g, "");
+}
+
+function setActiveSearchMatch(index) {
+  const { matches } = state.search;
+  if (!matches.length) {
+    return false;
+  }
+
+  const activeIndex = ((index % matches.length) + matches.length) % matches.length;
+  state.search.activeIndex = activeIndex;
+  focusSearchMatch(matches[activeIndex]);
+  updateSequenceSearchUI();
+  setStatus(
+    `Search ${state.search.normalizedQuery}: ${activeIndex + 1}/${matches.length} - ${describeSearchMatch(
+      matches[activeIndex]
+    )}.`
+  );
+  return true;
+}
+
+function focusSearchMatch(match) {
+  if (!state.data || !match) {
+    return;
+  }
+
+  const metrics = getViewportMetrics();
+  if (metrics.visibleCols) {
+    const matchWidth = match.endCol - match.startCol + 1;
+    state.startCol = match.startCol - Math.max(0, metrics.visibleCols - matchWidth) / 2;
+  }
+
+  if (match.type === "row" && metrics.visibleRows) {
+    state.startRow = match.row - metrics.visibleRows / 2 + 0.5;
+  }
+
+  clampViewport();
+  renderAll();
+}
+
+function getActiveSearchMatch() {
+  if (state.search.activeIndex < 0) {
+    return null;
+  }
+  return state.search.matches[state.search.activeIndex] || null;
+}
+
+function describeSearchMatch(match) {
+  const start = match.startCol + 1;
+  const end = match.endCol + 1;
+  if (match.type === "consensus") {
+    return `consensus columns ${start}-${end}`;
+  }
+  return `${match.name} columns ${start}-${end}`;
+}
+
+function isSearchMatchedRow(rowIndex) {
+  return state.search.matchedRows.has(rowIndex);
+}
+
+function isActiveSearchRow(rowIndex) {
+  const activeMatch = getActiveSearchMatch();
+  return Boolean(activeMatch?.type === "row" && activeMatch.row === rowIndex);
+}
+
 function updateFastaEditorMeta() {
   const hasText = refs.fastaEditor.value.trim().length > 0;
   if (!hasText) {
@@ -413,6 +704,7 @@ function afterDataLoaded() {
   state.startRow = 0;
   state.selection = null;
   state.selectionDrag = null;
+  resetSequenceSearch();
   updateSummary();
   fitToScreen();
   syncActionAvailability();
@@ -1739,6 +2031,8 @@ function drawRuler() {
     ctx.fillRect(x, consensusTop, state.cellWidth + 0.6, consensusHeight);
   }
 
+  drawConsensusSearchHighlights(ctx, start, end, consensusTop, consensusHeight);
+
   ctx.globalAlpha = 1;
   const tickStep = chooseTickStep(state.cellWidth);
   ctx.strokeStyle = "rgba(29, 39, 51, 0.16)";
@@ -1798,6 +2092,33 @@ function drawRuler() {
       consensusTop + 0.5,
       Math.max(1, selectionWidth - 1),
       Math.max(1, consensusHeight - 1)
+    );
+  }
+}
+
+function drawConsensusSearchHighlights(ctx, visibleStart, visibleEnd, top, height) {
+  const activeMatch = getActiveSearchMatch();
+
+  for (const match of state.search.matches) {
+    if (match.type !== "consensus" || !rangesOverlap(match, visibleStart, visibleEnd - 1)) {
+      continue;
+    }
+
+    const leftCol = Math.max(match.startCol, visibleStart);
+    const rightCol = Math.min(match.endCol, visibleEnd - 1);
+    const x = (leftCol - state.startCol) * state.cellWidth;
+    const width = (rightCol - leftCol + 1) * state.cellWidth;
+    const isActive = activeMatch?.index === match.index;
+
+    ctx.fillStyle = isActive ? SEARCH_ACTIVE_FILL_COLOR : SEARCH_MATCH_FILL_COLOR;
+    ctx.fillRect(x, top, width, height);
+    ctx.strokeStyle = isActive ? SEARCH_ACTIVE_STROKE_COLOR : SEARCH_MATCH_STROKE_COLOR;
+    ctx.lineWidth = isActive ? 1.5 : 1;
+    ctx.strokeRect(
+      x + 0.5,
+      top + 0.5,
+      Math.max(1, width - 1),
+      Math.max(1, height - 1)
     );
   }
 }
@@ -1919,6 +2240,13 @@ function drawLabels() {
       ctx.fillRect(0, y, width, state.rowHeight);
     }
 
+    if (isSearchMatchedRow(rowIndex)) {
+      ctx.fillStyle = isActiveSearchRow(rowIndex)
+        ? "rgba(245, 158, 11, 0.22)"
+        : "rgba(245, 158, 11, 0.11)";
+      ctx.fillRect(0, y, width, state.rowHeight);
+    }
+
     if (isSelectedRow(rowIndex)) {
       ctx.fillStyle = "rgba(155, 92, 20, 0.12)";
       ctx.fillRect(0, y, width, state.rowHeight);
@@ -1978,6 +2306,16 @@ function drawAlignment() {
   }
 
   ctx.globalAlpha = 1;
+
+  drawAlignmentSearchHighlights(
+    ctx,
+    width,
+    height,
+    firstRow,
+    lastRow,
+    firstColumn,
+    lastColumn
+  );
 
   if (selection) {
     const left = (selection.startCol - state.startCol) * state.cellWidth;
@@ -2063,6 +2401,61 @@ function drawAlignment() {
   }
 }
 
+function drawAlignmentSearchHighlights(
+  ctx,
+  width,
+  height,
+  firstRow,
+  lastRow,
+  firstColumn,
+  lastColumn
+) {
+  if (!state.search.matches.length) {
+    return;
+  }
+
+  const activeMatch = getActiveSearchMatch();
+
+  for (const match of state.search.matches) {
+    if (!rangesOverlap(match, firstColumn, lastColumn - 1)) {
+      continue;
+    }
+
+    if (match.type === "row" && (match.row < firstRow || match.row >= lastRow)) {
+      continue;
+    }
+
+    const leftCol = Math.max(match.startCol, firstColumn);
+    const rightCol = Math.min(match.endCol, lastColumn - 1);
+    const x = (leftCol - state.startCol) * state.cellWidth;
+    const matchWidth = (rightCol - leftCol + 1) * state.cellWidth;
+    const isActive = activeMatch?.index === match.index;
+
+    if (match.type === "consensus") {
+      ctx.fillStyle = isActive ? SEARCH_MATCH_FILL_COLOR : SEARCH_COLUMN_FILL_COLOR;
+      ctx.fillRect(x, 0, matchWidth, height);
+      if (isActive) {
+        ctx.strokeStyle = SEARCH_ACTIVE_STROKE_COLOR;
+        ctx.lineWidth = 1.3;
+        ctx.strokeRect(x + 0.5, 0.5, Math.max(1, matchWidth - 1), Math.max(1, height - 1));
+      }
+      continue;
+    }
+
+    const y = (match.row - state.startRow) * state.rowHeight;
+    ctx.fillStyle = isActive ? SEARCH_ACTIVE_FILL_COLOR : SEARCH_MATCH_FILL_COLOR;
+    ctx.fillRect(x, y, matchWidth, state.rowHeight);
+    ctx.strokeStyle = isActive ? SEARCH_ACTIVE_STROKE_COLOR : SEARCH_MATCH_STROKE_COLOR;
+    ctx.lineWidth = isActive ? 1.4 : 1;
+    ctx.strokeRect(
+      x + 0.5,
+      y + 0.5,
+      Math.max(1, matchWidth - 1),
+      Math.max(1, state.rowHeight - 1)
+    );
+  }
+}
+
 function updateStatusBar() {
   if (!state.data) {
     return;
@@ -2095,6 +2488,19 @@ function updateStatusBar() {
   }
 
   if (!state.hover) {
+    if (state.search.matches.length) {
+      const activeMatch = getActiveSearchMatch();
+      refs.hoverText.textContent = activeMatch
+        ? `Search ${state.search.normalizedQuery}: ${state.search.activeIndex + 1}/${state.search.matches.length} | ${describeSearchMatch(activeMatch)}`
+        : `Search ${state.search.normalizedQuery}: ${state.search.matches.length} matches.`;
+      return;
+    }
+
+    if (state.search.normalizedQuery) {
+      refs.hoverText.textContent = `Search ${state.search.normalizedQuery}: no matches.`;
+      return;
+    }
+
     refs.hoverText.textContent = state.copyMode
       ? "Copy mode: click a name to copy it, or drag across sequence cells to copy bases."
       : "Hover a cell to inspect a base.";
@@ -2284,6 +2690,10 @@ function ellipsizeText(ctx, text, maxWidth) {
   return `${text.slice(0, end)}...`;
 }
 
+function rangesOverlap(range, visibleStart, visibleEnd) {
+  return range.endCol >= visibleStart && range.startCol <= visibleEnd;
+}
+
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
@@ -2297,11 +2707,16 @@ function setBusy(isBusy) {
 function syncActionAvailability() {
   const hasData = Boolean(state.data);
   const hasEditorText = refs.fastaEditor.value.trim().length > 0;
+  const hasSearchInput = refs.sequenceSearchInput.value.trim().length > 0;
   const disabled = state.busy;
 
   refs.fileInput.disabled = disabled;
   refs.fastaInput.disabled = disabled;
   refs.buildExampleButton.disabled = disabled;
+  refs.sequenceSearchInput.disabled = !hasData || disabled;
+  refs.sequenceSearchButton.disabled = !hasData || disabled || !hasSearchInput;
+  refs.sequenceSearchClearButton.disabled =
+    !hasData || disabled || (!hasSearchInput && !state.search.matches.length);
   refs.copyModeButton.disabled = !hasData || disabled;
   refs.copyConsensusButton.disabled = !hasData || disabled;
   refs.alignTextButton.disabled = disabled || !hasEditorText;
@@ -2315,6 +2730,7 @@ function syncActionAvailability() {
   refs.alignmentFileButton.classList.toggle("is-disabled", disabled);
   refs.fastaFileButton.classList.toggle("is-disabled", disabled);
   updateCopyModeUI();
+  updateSequenceSearchUI();
 }
 
 function setStatus(message) {
@@ -2511,6 +2927,34 @@ window.__alignmentViewerTest = {
       selection: getNormalizedSelection(),
       lastCopiedText: state.lastCopiedText,
       lastCopiedLabel: state.lastCopiedLabel,
+    };
+  },
+  searchSequence(query) {
+    refs.sequenceSearchInput.value = query;
+    runSequenceSearch();
+    return this.getSearchState();
+  },
+  nextSearchResult() {
+    setActiveSearchMatch(state.search.activeIndex + 1);
+    return this.getSearchState();
+  },
+  clearSearch() {
+    clearSequenceSearch({ silent: true });
+    return this.getSearchState();
+  },
+  getSearchState() {
+    return {
+      query: state.search.query,
+      normalizedQuery: state.search.normalizedQuery,
+      activeIndex: state.search.activeIndex,
+      status: refs.sequenceSearchStatus.textContent,
+      matches: state.search.matches.map((match) => ({
+        type: match.type,
+        row: match.row,
+        name: match.name,
+        startCol: match.startCol,
+        endCol: match.endCol,
+      })),
     };
   },
   setCopyMode(enabled) {

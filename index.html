@@ -103,6 +103,19 @@
               <p id="statusText">Preparing alignment canvas...</p>
             </div>
             <div class="viewer-tools">
+              <div class="sequence-search" role="search" aria-label="Search alignment bases">
+                <input
+                  id="sequenceSearchInput"
+                  type="search"
+                  spellcheck="false"
+                  autocomplete="off"
+                  placeholder="Search bases"
+                  aria-label="Search bases"
+                />
+                <button id="sequenceSearchButton" type="button">Search</button>
+                <button id="sequenceSearchClearButton" type="button">Clear</button>
+                <span id="sequenceSearchStatus">No search</span>
+              </div>
               <button id="copyModeButton" type="button" aria-pressed="false">
                 Copy Mode Off
               </button>
